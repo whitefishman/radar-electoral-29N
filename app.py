@@ -1,5 +1,6 @@
 import os, json, datetime as dt
 from collections import Counter
+from html import escape
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -75,9 +76,11 @@ def render_majorities(provinces,color,live):
         summary=block_summary(r,groups)
         st.caption(f'Margen: {relative_pct:g}% de votos válidos · escrutinio mínimo: {minimum_pct}%')
         fig=go.Figure()
+        legend_items=[]
         ordered=sorted(r['fixed'],key=lambda p:(BLOCKS.index(groups.get(p,OTHER)), -r['fixed'][p],p))
         def segment(label,n,c,caption):
             if not n: return
+            legend_items.append((label,n,c))
             fig.add_trace(go.Bar(name=label,x=[n],y=['Congreso'],orientation='h',marker_color=c,text=[str(n) if n>=8 else ''],textposition='inside',insidetextanchor='middle',hovertemplate=caption+': %{x} escaños<extra></extra>'))
         for b in (RIGHT,):
             for p in ordered:
@@ -88,15 +91,26 @@ def render_majorities(provinces,color,live):
         for b in (JUNTS,LEFT,OTHER):
             for p in ordered:
                 if groups.get(p,OTHER)==b: segment(p,r['fixed'][p],color.get(p,PARTY_COLORS.get(norm(p),COLORS[b])),p+' · consolidado según criterio')
-        fig.update_layout(barmode='stack',height=135,margin=dict(l=5,r=5,t=28,b=0),xaxis=dict(range=[0,350],tickvals=[0,176,350],fixedrange=True),yaxis=dict(visible=False,fixedrange=True),legend=dict(orientation='h',y=-.12),uniformtext_minsize=9,uniformtext_mode='hide')
+        fig.update_layout(barmode='stack',height=110,margin=dict(l=5,r=5,t=28,b=24),xaxis=dict(range=[0,350],tickvals=[0,176,350],fixedrange=True),yaxis=dict(visible=False,fixedrange=True),showlegend=False,uniformtext_minsize=9,uniformtext_mode='hide')
         fig.add_vline(x=176,line_dash='dot',annotation_text='Mayoría 176',annotation_position='top')
         st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
+        legend=''.join(
+            f'<span style="display:inline-flex;align-items:center;gap:4px;white-space:normal"><span aria-hidden="true" style="display:inline-block;width:10px;height:10px;flex-shrink:0;border:1px solid #888;border-radius:2px;background:{c}"></span>{escape(label)} <strong>{n}</strong></span>'
+            for label,n,c in legend_items)
+        st.markdown('<div aria-label="Leyenda de escaños" style="display:flex;flex-wrap:wrap;gap:4px 12px;font-size:0.78rem;margin-bottom:0.5rem">'+legend+'</div>',unsafe_allow_html=True)
         short_labels={RIGHT:'PP + Vox',LEFT:'PSOE + izquierda + nacionalistas (sin Junts)',JUNTS:'Junts'}
         for b in (RIGHT,LEFT,JUNTS):
             x=summary[b]
-            needed=f" · **{max(0,176-x['fixed'])}** para 176" if b!=JUNTS else ''
-            st.markdown(f"**{short_labels[b]}** · **{x['fixed']}** consolidados · **{x['in_play']}** en juego{needed}")
-            st.caption(f"Actual: {x['current']} · Puede ganar {x['gain']} / perder {x['loss']} frente a otro bloque")
+            c=COLORS[b]
+            needed=f'<span><strong>{max(0,176-x["fixed"])}</strong> para 176</span>' if b!=JUNTS else ''
+            st.markdown(
+                f'<div style="border-left:4px solid {c};padding:0.35rem 0 0.35rem 0.65rem">'
+                f'<div style="font-size:0.95rem;font-weight:650">{escape(short_labels[b])}</div>'
+                f'<div style="display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 14px;font-size:0.8rem">'
+                f'<span><strong style="font-size:1.55rem;color:{c}">{x["fixed"]}</strong> consolidados</span>'
+                f'<span><strong style="font-size:1.35rem;color:{c}">{x["in_play"]}</strong> en juego</span>{needed}</div>'
+                f'<div style="font-size:0.78rem;opacity:0.82">Actual: {x["current"]} · Puede ganar {x["gain"]} / perder {x["loss"]} frente a otro bloque</div></div>',
+                unsafe_allow_html=True)
         st.markdown(f"**{len(r['disputes'])}** en disputa · **{r['unknown']+r['missing']}** sin evaluar · **{sum(x['severity']=='Muy ajustada' for x in r['disputes'])}** muy ajustados (≤ 0,5%)")
         if summary[OTHER]['fixed']: st.caption(f"Otros consolidados: {summary[OTHER]['fixed']}")
         st.caption('Consolidados según el margen, no definitivos. Los escaños en juego de los bloques pueden solaparse.')
@@ -105,14 +119,29 @@ def render_majorities(provinces,color,live):
         st.subheader('¿Dónde están los escaños en juego?')
         focus=st.selectbox('Ver escaños que afectan a', ['Todos los bloques']+list(BLOCKS),key='majority_filter_'+mode)
         rows=[]
+        compact_rows=[]
         for x in r['disputes']:
             if focus!='Todos los bloques' and not ((focus==x['holder'] and bool(x['targets']-{focus})) or (focus!=x['holder'] and focus in x['targets'])): continue
             challengers=sorted(x['challengers'].items(),key=lambda kv:(kv[1],kv[0]))
+            for party,extra in challengers:
+                target=groups.get(party,OTHER)
+                if focus!='Todos los bloques' and not (target!=x['holder'] and (target==focus or x['holder']==focus)):
+                    continue
+                compact_rows.append((x['province'],f"{x['incumbent']} ({x['ordinal']}º)",party,extra))
             rows.append({'Provincia':x['province'],'Escaño actual':f"{x['incumbent']} ({x['ordinal']}º)",'Bloque defensor':x['holder'],'Aspirantes y votos adicionales': ' · '.join(f'{p}: {number(v)}' for p,v in challengers),'Bloques aspirantes': ' / '.join(sorted(x['targets'])),'Menor margen':x['min_votes'],'Margen %':round(x['relative_pct'],3),'Intensidad':x['severity'],'Umbral (votos)':x['limit'],'Escrutado %':x['pct'],'Estado del recuento':'100% comunicado; no proclamado' if x['pct']==100 else 'En curso'})
         if rows:
             table=pd.DataFrame(rows)
-            primary=['Provincia','Escaño actual','Aspirantes y votos adicionales','Margen %','Escrutado %','Intensidad']
-            st.dataframe(table[primary],hide_index=True,use_container_width=True)
+            body=''.join(
+                '<tr>'+''.join(f'<td style="padding:6px 4px;overflow-wrap:anywhere;vertical-align:top;'+('text-align:right;font-variant-numeric:tabular-nums;' if i==3 else '')+f'">{escape(str(value))}</td>' for i,value in enumerate((province,defender,challenger,number(votes))))+'</tr>'
+                for province,defender,challenger,votes in compact_rows)
+            st.markdown(
+                '<table aria-label="Escaños en disputa por provincia" style="width:100%;table-layout:fixed;border-collapse:collapse;font-size:0.8rem">'
+                '<thead><tr><th scope="col" style="width:30%;padding:5px 3px;text-align:left">Provincia</th>'
+                '<th scope="col" style="width:23%;padding:5px 3px;text-align:left">Defiende</th>'
+                '<th scope="col" style="width:24%;padding:5px 3px;text-align:left">Aspira</th>'
+                '<th scope="col" style="width:23%;padding:5px 3px;text-align:right">Votos +</th></tr></thead>'
+                '<tbody>'+body+'</tbody></table>',unsafe_allow_html=True)
+            st.caption('Votos adicionales manteniendo fijas las demás candidaturas. Un mismo escaño puede tener varios aspirantes.')
             with st.expander('Ver detalle completo de las disputas'):
                 st.dataframe(table,hide_index=True,use_container_width=True)
             st.download_button('Descargar escaños en juego CSV',table.to_csv(index=False).encode('utf-8-sig'),'escanos-en-juego.csv','text/csv')
