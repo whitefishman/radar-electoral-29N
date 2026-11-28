@@ -9,8 +9,8 @@ from electoral import PROVINCES, REGIONS, allocate, margins
 from fuentes import LIVE, API, get, manifest, api_snapshot, public_snapshot, demo, norm
 from bloques import BLOCKS, RIGHT, LEFT, JUNTS, OTHER, COLORS, PARTY_COLORS, default_block, seat_radar, block_summary, relative_limit, margin_class
 
-st.set_page_config(page_title='Radar electoral · 29N',page_icon='🗳️',layout='wide')
-st.title('Radar electoral · 29N')
+st.set_page_config(page_title='Radar 29N',page_icon='🗳️',layout='wide')
+st.title('Radar 29N')
 st.caption('Congreso · 350 diputados · mayoría absoluta: 176')
 try: key=st.secrets.get('GENERALES29N_API_KEY',os.getenv('GENERALES29N_API_KEY',''))
 except Exception: key=os.getenv('GENERALES29N_API_KEY','')
