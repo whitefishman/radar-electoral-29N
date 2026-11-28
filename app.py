@@ -7,6 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from electoral import PROVINCES, REGIONS, allocate, margins
 from fuentes import LIVE, API, get, manifest, api_snapshot, public_snapshot, demo, norm
+from participacion import public_turnout, api_turnout
 from bloques import BLOCKS, RIGHT, LEFT, JUNTS, OTHER, COLORS, PARTY_COLORS, default_block, seat_radar, block_summary, relative_limit, margin_class
 
 st.set_page_config(page_title='Radar 29N',page_icon='🗳️',layout='wide')
@@ -27,7 +28,9 @@ st.sidebar.caption('Los filtros afectan al radar y al detalle, no al total nacio
 if st.sidebar.button('Actualizar ahora'): st.cache_data.clear(); st.rerun()
 
 @st.cache_data(ttl=30,show_spinner=False)
-def public_data(): return public_snapshot(get(LIVE))
+def public_data(): return get(LIVE)
+@st.cache_data(ttl=300,max_entries=12,show_spinner=False)
+def get_turnout(meta,key): return api_turnout(meta,key)
 @st.cache_data(ttl=30,show_spinner=False)
 def get_manifest(key): return manifest(key)
 @st.cache_data(ttl=300,max_entries=12,show_spinner=False)
@@ -151,28 +154,72 @@ def render_majorities(provinces,color,live):
                 st.dataframe(pd.DataFrame([{'Provincia':PROVINCES[c][0],'Motivo':reason,'Escaños':n} for c,reason,n in r['coverage']]),hide_index=True,use_container_width=True)
 
 
+def render_turnout(rows,live):
+    st.subheader('Participación')
+    national=[x for x in rows if x['scope']=='00']
+    if national:
+        latest=max(national,key=lambda x:x['hour'])
+        current=f"{latest['pct']:.2f}".replace('.',',')
+        old=latest['ref']
+        st.markdown(f"**{current} %** · avance de las {latest['hour']}")
+        if old is not None:
+            delta=f"{latest['pct']-old:+.2f}".replace('.',',')
+            previous=f"{old:.2f}".replace('.',',')
+            st.caption(f"2023 a la misma hora: {previous} % · {delta} puntos")
+        else: st.caption('Comparación con 2023 no disponible en la fuente.')
+    elif live:
+        st.caption('A la espera del avance nacional de participación (14:00 y 18:00).')
+    if rows:
+        def make_table(items):
+            return pd.DataFrame([{'Provincia':PROVINCES[x['scope']][0] if x['scope']!='00' else 'España','Avance':x['hour'],'2026 (%)':x['pct'],'2023 (%)':x['ref'],'Diferencia (pp)':round(x['pct']-x['ref'],2) if x['ref'] is not None else None} for x in items])
+        with st.expander('Avances y comparación por provincia'):
+            if national: st.dataframe(make_table(sorted(national,key=lambda x:x['hour'])),hide_index=True,use_container_width=True)
+            codes=allowed if prov=='Todas' else [k for k in allowed if PROVINCES[k][0]==prov]
+            local=[x for x in rows if x['scope'] in codes]
+            if local:
+                hours=sorted({x['hour'] for x in local})
+                hour=st.selectbox('Avance provincial',hours,index=len(hours)-1,key='turnout_hour_'+mode)
+                table=make_table(sorted([x for x in local if x['hour']==hour],key=lambda x:PROVINCES[x['scope']][0]))
+                st.dataframe(table,hide_index=True,use_container_width=True)
+                st.download_button('Descargar participación CSV',table.to_csv(index=False).encode('utf-8-sig'),'participacion.csv','text/csv')
+            else: st.caption('Sin datos provinciales para la selección.')
+    st.caption('Avances de participación, no porcentaje de escrutinio. Las diferencias se expresan en puntos porcentuales.')
+
 def render():
-    live=mode.startswith('Directo'); stamp=None; meta={}; errors=[]; provinces=[]
+    live=mode.startswith('Directo'); stamp=None; meta={}; errors=[]; provinces=[]; turnout=[]
     label=''
     try:
         if mode.startswith('Directo · 29N'):
-            label='29N Responde · fuente declarada: Ministerio del Interior'; provinces,errors,stamp=public_data()
+            label='29N Responde · fuente declarada: Ministerio del Interior'
+            raw=public_data()
+            turnout=public_turnout(raw)
+            if raw.get('embargo') and turnout:
+                stamp=raw.get('updated_at',raw.get('actualizado'))
+            else:
+                provinces,errors,stamp=public_snapshot(raw)
         elif mode.startswith('Directo · Generales'):
             label='Generales29N / Color Vivo · Ministerio del Interior'
             if not key: st.info('Configura GENERALES29N_API_KEY en los secretos de Streamlit.'); return
             meta,base=get_manifest(key); stamp=meta.get('generated_at')
-            if base: provinces,errors=get_api(base,key)
-            else: st.info('La fuente todavía no publica resultados oficiales del Congreso.'); return
+            try:
+                turnout,turnout_errors=get_turnout(meta,key)
+                if turnout_errors and not turnout: errors.append('Participación: no se pudo leer el avance publicado.')
+            except Exception:
+                errors.append('Participación: no se pudo consultar la publicación.')
+            if base:
+                provinces,result_errors=get_api(base,key)
+                errors.extend(result_errors)
         elif mode.startswith('Histórico'):
             label='Histórico 23J 2023 · Generales29N / Color Vivo'
             if not key: st.info('La fuente histórica necesita una clave gratuita de Generales29N. También puedes importar datos o usar la demostración.'); return
             provinces,errors=get_api(API+'hist/congreso-2023-07/',key,True)
         elif mode=='Demostración ficticia':
             label='DATOS FICTICIOS · no son resultados ni estimaciones'; provinces=demo()
+            turnout=[{'scope':'00','hour':'14:00','pct':42.35,'ref':40.47},{'scope':'00','hour':'18:00','pct':56.15,'ref':53.12},{'scope':'36','hour':'14:00','pct':44.15,'ref':42.20},{'scope':'36','hour':'18:00','pct':59.12,'ref':56.83}]
         else:
             label='Archivo aportado por el usuario · procedencia no verificada'
             if upload is None: st.info('Sube un JSON con el formato de ejemplo incluido en el repositorio.'); return
-            provinces,errors,stamp=public_snapshot(json.loads(upload.getvalue()))
+            raw=json.loads(upload.getvalue()); turnout=public_turnout(raw); provinces,errors,stamp=public_snapshot(raw)
     except Exception as e:
         errors.append(str(e) if not isinstance(e, __import__('requests').RequestException) else f'Error de conexión ({type(e).__name__})')
     if live and provinces:
@@ -190,6 +237,7 @@ def render():
     if errors:
         with st.expander(f'Incidencias de datos ({len(errors)})',expanded=not provinces): st.write('\n\n'.join(errors))
     if not provinces:
+        if live or turnout: render_turnout(turnout,live)
         render_majorities([],{},live)
         st.info('A la espera de resultados provinciales válidos. No se muestran escaños estimados ni se sustituyen por datos de prueba. Puedes seleccionar Demostración ficticia.')
         return
@@ -200,6 +248,7 @@ def render():
         with st.expander('Avisos del motor electoral',expanded=True): st.write('\n\n'.join(warnings))
     color={k:v for p in provinces for k,v in p['colors'].items() if isinstance(v,str) and __import__('re').fullmatch(r'#[0-9A-Fa-f]{6}',v)}
     render_majorities(provinces,color,live)
+    if live or turnout: render_turnout(turnout,live)
     cols=st.columns(4); cols[0].metric('Circunscripciones',f'{len(provinces)}/52'); cols[1].metric('Escaños asignados',f'{all_seats}/350'); cols[2].metric('Votos válidos recibidos',number(valid)); cols[3].metric('Provincias con margen ≤ umbral',0 if c.empty else c[(c['Votos adicionales']<=c['Votos válidos'].map(lambda v:relative_limit(int(v),relative_pct))) & (c['Escrutado %']>=minimum_pct)]['Código'].nunique())
     if meta.get('counted_pct') is not None: st.progress(float(meta['counted_pct'])/100,text=f"Escrutinio nacional comunicado: {meta['counted_pct']} %")
     party=pd.DataFrame([{'Partido':p,'Escaños':n,'Votos':votes.get(p,0)} for p,n in sorted(totals.items(),key=lambda x:-x[1]) if n])
