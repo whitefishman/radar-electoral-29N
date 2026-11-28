@@ -1,0 +1,222 @@
+import os, json, datetime as dt
+from collections import Counter
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+from electoral import PROVINCES, REGIONS, allocate, margins
+from fuentes import LIVE, API, get, manifest, api_snapshot, public_snapshot, demo, norm
+from bloques import BLOCKS, RIGHT, LEFT, JUNTS, OTHER, COLORS, PARTY_COLORS, default_block, seat_radar, block_summary, relative_limit, margin_class
+
+st.set_page_config(page_title='Radar electoral · 29N',page_icon='🗳️',layout='wide')
+st.title('Radar electoral · 29N')
+st.caption('Congreso de los Diputados · 29 de noviembre de 2026 · 350 escaños · mayoría absoluta: 176')
+try: key=st.secrets.get('GENERALES29N_API_KEY',os.getenv('GENERALES29N_API_KEY',''))
+except Exception: key=os.getenv('GENERALES29N_API_KEY','')
+mode=st.sidebar.radio('Fuente de datos',['Directo · 29N Responde (sin clave)','Directo · Generales29N (API)','Histórico 2023 · Generales29N','Demostración ficticia','Importar JSON'])
+refresh=st.sidebar.checkbox('Actualizar automáticamente cada 30 segundos',value=True)
+region=st.sidebar.selectbox('Comunidad autónoma',['Todas']+list(REGIONS))
+allowed=list(PROVINCES) if region=='Todas' else REGIONS[region]
+prov=st.sidebar.selectbox('Circunscripción',['Todas']+[PROVINCES[c][0] for c in allowed])
+relative_pct=st.sidebar.slider('Margen máximo (% de votos válidos provinciales)',0.1,10.0,2.0,0.1,format='%.1f %%')
+st.sidebar.caption('Muy ajustada: hasta 0,5%; alta: hasta 1%; moderada: hasta 2%. Se usa el total válido contabilizado en cada provincia.')
+minimum_pct=st.sidebar.slider('Escrutinio mínimo para clasificar escaños (%)',0,100,90,5)
+upload=st.sidebar.file_uploader('JSON normalizado',type='json') if mode=='Importar JSON' else None
+st.sidebar.caption('Los filtros afectan al radar y al detalle, no al total nacional. Ningún dato es una predicción electoral.')
+if st.sidebar.button('Actualizar ahora'): st.cache_data.clear(); st.rerun()
+
+@st.cache_data(ttl=30,show_spinner=False)
+def public_data(): return public_snapshot(get(LIVE))
+@st.cache_data(ttl=30,show_spinner=False)
+def get_manifest(key): return manifest(key)
+@st.cache_data(ttl=300,max_entries=12,show_spinner=False)
+def get_api(base,key,historical=False): return api_snapshot(base,key,historical)
+@st.cache_data(show_spinner=False,max_entries=12)
+def compute(provinces):
+    details=[]; changes=[]; totals=Counter(); votes=Counter(); warnings=[]
+    for p in provinces:
+        code=p['code']; name=PROVINCES[code][0]; n=p['seats']; a,w,tie=allocate(p['votes'],n,p['blank'])
+        reported={k:v for k,v in p['official'].items() if v}
+        if tie: warnings.append(f'{name}: empate exacto; el cálculo no resuelve el sorteo oficial.')
+        if reported and reported!=a: warnings.append(f'{name}: el reparto comunicado por la fuente difiere del cálculo; se usa el comunicado si está completo, y no se calcula el margen.')
+        complete_report=sum(reported.values())==n
+        shown=reported if complete_report else a
+        totals.update(shown); votes.update(p['votes'])
+        for k,v in p['votes'].items():
+            details.append({'Provincia':name,'Código':code,'Partido':k,'Votos':v,'% válidos':round(100*v/p['valid'],2),'Escaños':shown.get(k,0),'Escrutado %':p['pct']})
+        if not tie and not (reported and reported!=a):
+            for r in margins(p['votes'],n,p['blank']):
+                changes.append({'Provincia':name,'Código':code,'Aspira':r['aspira'],'Defiende':r['defiende'],'Votos adicionales':r['votos'],'Escaños actuales':r['actual'],'Escaños si gana':r['nuevo'],'Escrutado %':p['pct'],'% sobre válidos actuales':100*r['votos']/p['valid'],'Votos válidos':p['valid'],'Intensidad':margin_class(r['votos'],p['valid'])})
+    return dict(totals),dict(votes),details,changes,warnings
+
+def number(n): return f'{n:,}'.replace(',','.')
+
+@st.cache_data(show_spinner=False,max_entries=24)
+def cached_radar(provinces,groups,relative_pct,minimum_pct):
+    return seat_radar(provinces,groups,minimum_pct=minimum_pct,relative_pct=relative_pct)
+
+def render_majorities(provinces,color,live):
+    names=sorted({k for p in provinces for k in p['votes']})
+    # Explicit, editable political grouping; not an assumption about investiture votes.
+    with st.expander('Configurar agrupaciones de candidaturas'):
+        st.caption('Agrupación analítica, no previsión de pactos. PNV y CC se incluyen inicialmente en el grupo de nacionalistas; las siglas no reconocidas quedan en Otros. Ajusta las listas según la composición de las candidaturas.')
+        options=names
+        groups={p:default_block(p,mode=='Demostración ficticia') for p in names}
+        for b in (RIGHT,LEFT,JUNTS):
+            chosen=st.multiselect(b,options,default=[p for p in options if groups[p]==b],key='group_'+mode+'_'+b)
+            options=[p for p in options if p not in chosen]
+            for p in chosen: groups[p]=b
+            for p in options:
+                if groups[p]==b: groups[p]=OTHER
+        for p in options: groups[p]=OTHER
+    r=cached_radar(provinces,groups,relative_pct,minimum_pct)
+    summary=block_summary(r,groups)
+    st.subheader('Mayorías · Congreso de los Diputados')
+    st.caption(f'350 escaños · mayoría absoluta 176 · margen del {relative_pct:g}% de votos válidos provinciales · escrutinio mínimo {minimum_pct}%')
+    fig=go.Figure()
+    ordered=sorted(r['fixed'],key=lambda p:(BLOCKS.index(groups.get(p,OTHER)), -r['fixed'][p],p))
+    def segment(label,n,c,caption):
+        if not n: return
+        fig.add_trace(go.Bar(name=label,x=[n],y=['Congreso'],orientation='h',marker_color=c,text=[str(n) if n>=8 else ''],textposition='inside',insidetextanchor='middle',hovertemplate=caption+': %{x} escaños<extra></extra>'))
+    for b in (RIGHT,):
+        for p in ordered:
+            if groups.get(p,OTHER)==b: segment(p,r['fixed'][p],color.get(p,PARTY_COLORS.get(norm(p),COLORS[b])),p+' · consolidado según criterio')
+    segment('En disputa',len(r['disputes']),'#9299A3','En disputa por margen')
+    segment('Sin clasificar',r['unknown'],'#D1D5DB','Sin clasificar: escrutinio insuficiente o reparto no verificable')
+    segment('Sin datos',r['missing'],'#E8EAED','Sin datos provinciales')
+    for b in (JUNTS,LEFT,OTHER):
+        for p in ordered:
+            if groups.get(p,OTHER)==b: segment(p,r['fixed'][p],color.get(p,PARTY_COLORS.get(norm(p),COLORS[b])),p+' · consolidado según criterio')
+    fig.update_layout(barmode='stack',height=170,margin=dict(l=5,r=5,t=35,b=0),xaxis=dict(range=[0,350],tickvals=[0,176,350],fixedrange=True),yaxis=dict(visible=False,fixedrange=True),legend=dict(orientation='h',y=-.12),uniformtext_minsize=9,uniformtext_mode='hide')
+    fig.add_vline(x=176,line_dash='dot',annotation_text='Mayoría 176',annotation_position='top')
+    st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
+    cols=st.columns(3)
+    for col,b in zip(cols,(RIGHT,LEFT,JUNTS)):
+        x=summary[b]
+        with col:
+            st.metric(b,x['fixed'],help='Consolidados según el margen y escrutinio elegidos; no son escaños proclamados definitivamente.')
+            st.caption(f"Reparto actual: {x['current']} · {x['in_play']} escaños en juego entre bloques")
+            if b!=JUNTS: st.write(f"**{max(0,176-x['fixed'])}** para alcanzar 176 desde los consolidados")
+            st.write(f"**{x['gain']}** opciones de ganar · **{x['loss']}** en riesgo de perder frente a otro bloque")
+    cols=st.columns(3)
+    cols[0].metric('Escaños en disputa',len(r['disputes']))
+    cols[1].metric('Sin clasificar / sin datos',r['unknown']+r['missing'])
+    cols[2].metric('Muy ajustados (≤ 0,5%)',sum(x['severity']=='Muy ajustada' for x in r['disputes']))
+    st.caption('Otros consolidados: '+str(summary[OTHER]['fixed']))
+    st.caption('Gris oscuro: escaños sensibles al margen elegido; gris claro: sin clasificación fiable. Consolidado no significa definitivo. Los recuentos por bloque se solapan y no representan ganancias simultáneas ni pronósticos. Cada escenario añade votos a una sola candidatura por provincia; no contempla trasvases ni cambios conjuntos. Incluso al 100%, el margen es una sensibilidad matemática, no votos pendientes confirmados. La fuente normalizada no facilita un recuento fiable de votos pendientes; no se estima a partir de las mesas escrutadas.')
+    st.subheader('¿Dónde están los escaños en juego?')
+    focus=st.selectbox('Ver escaños que afectan a', ['Todos los bloques']+list(BLOCKS),key='majority_filter_'+mode)
+    rows=[]
+    for x in r['disputes']:
+        if focus!='Todos los bloques' and not ((focus==x['holder'] and bool(x['targets']-{focus})) or (focus!=x['holder'] and focus in x['targets'])): continue
+        challengers=sorted(x['challengers'].items(),key=lambda kv:(kv[1],kv[0]))
+        rows.append({'Provincia':x['province'],'Escaño actual':f"{x['incumbent']} ({x['ordinal']}º)",'Bloque defensor':x['holder'],'Aspirantes y votos adicionales': ' · '.join(f'{p}: {number(v)}' for p,v in challengers),'Bloques aspirantes': ' / '.join(sorted(x['targets'])),'Menor margen':x['min_votes'],'Margen %':round(x['relative_pct'],3),'Intensidad':x['severity'],'Umbral (votos)':x['limit'],'Escrutado %':x['pct'],'Estado del recuento':'100% comunicado; no proclamado' if x['pct']==100 else 'En curso'})
+    if rows:
+        table=pd.DataFrame(rows)
+        st.dataframe(table,hide_index=True,use_container_width=True)
+        st.download_button('Descargar escaños en juego CSV',table.to_csv(index=False).encode('utf-8-sig'),'escanos-en-juego.csv','text/csv')
+    else: st.info('No hay escaños clasificados en disputa para esta selección y criterio.')
+    if r['coverage']:
+        with st.expander('Circunscripciones todavía sin clasificar'):
+            st.dataframe(pd.DataFrame([{'Provincia':PROVINCES[c][0],'Motivo':reason,'Escaños':n} for c,reason,n in r['coverage']]),hide_index=True,use_container_width=True)
+
+
+def render():
+    live=mode.startswith('Directo'); stamp=None; meta={}; errors=[]; provinces=[]
+    label=''
+    try:
+        if mode.startswith('Directo · 29N'):
+            label='29N Responde · fuente declarada: Ministerio del Interior'; provinces,errors,stamp=public_data()
+        elif mode.startswith('Directo · Generales'):
+            label='Generales29N / Color Vivo · Ministerio del Interior'
+            if not key: st.info('Configura GENERALES29N_API_KEY en los secretos de Streamlit.'); return
+            meta,base=get_manifest(key); stamp=meta.get('generated_at')
+            if base: provinces,errors=get_api(base,key)
+            else: st.info('La fuente todavía no publica resultados oficiales del Congreso.'); return
+        elif mode.startswith('Histórico'):
+            label='Histórico 23J 2023 · Generales29N / Color Vivo'
+            if not key: st.info('La fuente histórica necesita una clave gratuita de Generales29N. También puedes importar datos o usar la demostración.'); return
+            provinces,errors=get_api(API+'hist/congreso-2023-07/',key,True)
+        elif mode=='Demostración ficticia':
+            label='DATOS FICTICIOS · no son resultados ni estimaciones'; provinces=demo()
+        else:
+            label='Archivo aportado por el usuario · procedencia no verificada'
+            if upload is None: st.info('Sube un JSON con el formato de ejemplo incluido en el repositorio.'); return
+            provinces,errors,stamp=public_snapshot(json.loads(upload.getvalue()))
+    except Exception as e:
+        errors.append(str(e) if not isinstance(e, __import__('requests').RequestException) else f'Error de conexión ({type(e).__name__})')
+    if live and provinces:
+        # Never combine snapshots across publication versions. Keep last good full/partial snapshot separately.
+        previous=st.session_state.get('last_'+mode)
+        if previous and len(provinces)<len(previous[0]):
+            st.warning('La nueva publicación tiene menos provincias utilizables; se conserva la anterior íntegra.')
+            provinces,stamp=previous
+        else: st.session_state['last_'+mode]=(provinces,stamp)
+    elif live and errors and st.session_state.get('last_'+mode):
+        provinces,stamp=st.session_state['last_'+mode]; st.warning('Fuente no disponible: mostrando la última lectura válida de esta sesión.')
+    st.caption(label+' · '+(f'Publicación: {stamp}' if stamp else 'Hora de publicación no disponible'))
+    if meta.get('stale'): st.warning('La fuente señala que los datos no se han actualizado recientemente.')
+    if mode=='Demostración ficticia': st.warning('MODO DEMOSTRACIÓN: todos los votos y las candidaturas A–F son ficticios.')
+    if errors:
+        with st.expander(f'Incidencias de datos ({len(errors)})',expanded=not provinces): st.write('\n\n'.join(errors))
+    if not provinces:
+        render_majorities([],{},live)
+        st.info('A la espera de resultados provinciales válidos. No se muestran escaños estimados ni se sustituyen por datos de prueba. Puedes seleccionar Demostración ficticia.')
+        return
+    totals,votes,detail,change,warnings=compute(provinces)
+    d=pd.DataFrame(detail); c=pd.DataFrame(change); all_seats=sum(totals.values()); valid=sum(p['valid'] for p in provinces)
+    if len(provinces)<52: st.warning(f'Cobertura parcial: {len(provinces)} de 52 circunscripciones. El total mostrado no es el resultado nacional completo.')
+    if warnings:
+        with st.expander('Avisos del motor electoral',expanded=True): st.write('\n\n'.join(warnings))
+    color={k:v for p in provinces for k,v in p['colors'].items() if isinstance(v,str) and __import__('re').fullmatch(r'#[0-9A-Fa-f]{6}',v)}
+    render_majorities(provinces,color,live)
+    cols=st.columns(4); cols[0].metric('Circunscripciones',f'{len(provinces)}/52'); cols[1].metric('Escaños asignados',f'{all_seats}/350'); cols[2].metric('Votos válidos recibidos',number(valid)); cols[3].metric('Provincias con margen ≤ umbral',0 if c.empty else c[(c['Votos adicionales']<=c['Votos válidos'].map(lambda v:relative_limit(int(v),relative_pct))) & (c['Escrutado %']>=minimum_pct)]['Código'].nunique())
+    if meta.get('counted_pct') is not None: st.progress(float(meta['counted_pct'])/100,text=f"Escrutinio nacional comunicado: {meta['counted_pct']} %")
+    party=pd.DataFrame([{'Partido':p,'Escaños':n,'Votos':votes.get(p,0)} for p,n in sorted(totals.items(),key=lambda x:-x[1]) if n])
+    if not party.empty:
+        st.subheader('Reparto de escaños')
+        fig=px.bar(party,x='Escaños',y='Partido',orientation='h',color='Partido',text='Escaños',color_discrete_map=color)
+        fig.update_layout(showlegend=False,yaxis={'autorange':'reversed'},height=max(280,32*len(party)),margin=dict(l=0,r=20,t=10,b=10))
+        fig.add_vline(x=176,line_dash='dot',annotation_text='Mayoría 176'); st.plotly_chart(fig,use_container_width=True)
+        selection=st.multiselect('Sumar escaños de candidaturas (simulador de mayorías)',party['Partido'].tolist())
+        if selection:
+            n=sum(totals[p] for p in selection); st.metric('Escaños de la selección',n,delta=f'{n-176:+} respecto a 176')
+    st.subheader('Radar del último escaño y siguientes escaños')
+    st.caption('Votos adicionales mínimos para que una candidatura gane un escaño manteniendo fijas las demás, incluido el blanco. No es una probabilidad ni un trasvase de votos. Los márgenes a bajo escrutinio son especialmente inestables.')
+    codes=allowed if prov=='Todas' else [k for k in allowed if PROVINCES[k][0]==prov]
+    filt=d[d['Código'].isin(codes)]
+    if not c.empty:
+        c=c[c['Código'].isin(codes)].sort_values('% sobre válidos actuales')
+        parties=sorted(set(c['Aspira'])|set(c['Defiende']))
+        pfilter=st.selectbox('Candidatura (aspira o defiende)',['Todas']+parties,key='partfilter_'+mode)
+        if pfilter!='Todas': c=c[(c['Aspira']==pfilter)|(c['Defiende']==pfilter)]
+        allm=st.checkbox('Mostrar también márgenes superiores al umbral',value=False,key='allm_'+mode)
+        if not allm: c=c[(c['Votos adicionales']<=c['Votos válidos'].map(lambda v:relative_limit(int(v),relative_pct))) & (c['Escrutado %']>=minimum_pct)]
+        c=c.assign(**{'% sobre válidos actuales':c['% sobre válidos actuales'].round(3)})
+        st.dataframe(c.drop(columns='Código'),hide_index=True,use_container_width=True)
+        st.download_button('Descargar radar CSV',c.to_csv(index=False).encode('utf-8-sig'),'radar.csv','text/csv')
+    else: st.info('No hay márgenes calculables en esta publicación.')
+    st.subheader('Resultados por circunscripción')
+    st.dataframe(filt.drop(columns='Código').sort_values(['Provincia','Votos'],ascending=[True,False]),hide_index=True,use_container_width=True)
+    st.download_button('Descargar resultados CSV',d.to_csv(index=False).encode('utf-8-sig'),'resultados.csv','text/csv')
+    if live:
+        signature=tuple(sorted((p['code'],tuple(sorted(p['votes'].items())),p['blank']) for p in provinces))
+        snapshot={(r['Código'],r['Partido']):r['Escaños'] for r in detail}
+        histkey='history_'+mode; oldkey='old_'+mode
+        old=st.session_state.get(oldkey)
+        if old and signature!=old[0]:
+            common={k[0] for k in snapshot}&{k[0] for k in old[1]}
+            hist=st.session_state.get(histkey,[])
+            for k in sorted(set(snapshot)|set(old[1])):
+                if k[0] in common and snapshot.get(k,0)!=old[1].get(k,0): hist.append({'Hora de detección':dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),'Provincia':PROVINCES[k[0]][0],'Partido':k[1],'Antes':old[1].get(k,0),'Ahora':snapshot.get(k,0)})
+            st.session_state[histkey]=hist[-500:]
+        st.session_state[oldkey]=(signature,snapshot)
+        st.subheader('Cambios de escaño detectados en esta sesión')
+        hist=st.session_state.get(histkey,[])
+        if hist: st.dataframe(pd.DataFrame(hist[::-1]),hide_index=True,use_container_width=True)
+        else: st.caption('Todavía no se han registrado cambios. El historial no persiste al cerrar la sesión.')
+    st.caption('Fuentes: [29N Responde](https://29nresponde.es/es/resultados/) · [Generales29N](https://generales29n.com/datos/api/) · [RD 806/2026](https://www.boe.es/diario_boe/txt.php?id=BOE-A-2026-20742) · [LOREG, art. 163](https://www.boe.es/buscar/act.php?id=BOE-A-1985-11672#a163). Agrupación nacional por siglas exactas, sin fusionar coaliciones distintas.')
+
+@st.fragment(run_every='30s' if refresh and mode.startswith('Directo') else None)
+def panel(): render()
+panel()
