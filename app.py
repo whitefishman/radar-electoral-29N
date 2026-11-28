@@ -10,7 +10,7 @@ from bloques import BLOCKS, RIGHT, LEFT, JUNTS, OTHER, COLORS, PARTY_COLORS, def
 
 st.set_page_config(page_title='Radar electoral · 29N',page_icon='🗳️',layout='wide')
 st.title('Radar electoral · 29N')
-st.caption('Congreso de los Diputados · 29 de noviembre de 2026 · 350 escaños · mayoría absoluta: 176')
+st.caption('Congreso · 350 diputados · mayoría absoluta: 176')
 try: key=st.secrets.get('GENERALES29N_API_KEY',os.getenv('GENERALES29N_API_KEY',''))
 except Exception: key=os.getenv('GENERALES29N_API_KEY','')
 mode=st.sidebar.radio('Fuente de datos',['Directo · 29N Responde (sin clave)','Directo · Generales29N (API)','Histórico 2023 · Generales29N','Demostración ficticia','Importar JSON'])
@@ -58,7 +58,8 @@ def cached_radar(provinces,groups,relative_pct,minimum_pct):
 def render_majorities(provinces,color,live):
     names=sorted({k for p in provinces for k in p['votes']})
     # Explicit, editable political grouping; not an assumption about investiture votes.
-    with st.expander('Configurar agrupaciones de candidaturas'):
+    dashboard=st.container()
+    with st.expander('Configurar bloques políticos'):
         st.caption('Agrupación analítica, no previsión de pactos. PNV y CC se incluyen inicialmente en el grupo de nacionalistas; las siglas no reconocidas quedan en Otros. Ajusta las listas según la composición de las candidaturas.')
         options=names
         groups={p:default_block(p,mode=='Demostración ficticia') for p in names}
@@ -69,56 +70,56 @@ def render_majorities(provinces,color,live):
             for p in options:
                 if groups[p]==b: groups[p]=OTHER
         for p in options: groups[p]=OTHER
-    r=cached_radar(provinces,groups,relative_pct,minimum_pct)
-    summary=block_summary(r,groups)
-    st.subheader('Mayorías · Congreso de los Diputados')
-    st.caption(f'350 escaños · mayoría absoluta 176 · margen del {relative_pct:g}% de votos válidos provinciales · escrutinio mínimo {minimum_pct}%')
-    fig=go.Figure()
-    ordered=sorted(r['fixed'],key=lambda p:(BLOCKS.index(groups.get(p,OTHER)), -r['fixed'][p],p))
-    def segment(label,n,c,caption):
-        if not n: return
-        fig.add_trace(go.Bar(name=label,x=[n],y=['Congreso'],orientation='h',marker_color=c,text=[str(n) if n>=8 else ''],textposition='inside',insidetextanchor='middle',hovertemplate=caption+': %{x} escaños<extra></extra>'))
-    for b in (RIGHT,):
-        for p in ordered:
-            if groups.get(p,OTHER)==b: segment(p,r['fixed'][p],color.get(p,PARTY_COLORS.get(norm(p),COLORS[b])),p+' · consolidado según criterio')
-    segment('En disputa',len(r['disputes']),'#9299A3','En disputa por margen')
-    segment('Sin clasificar',r['unknown'],'#D1D5DB','Sin clasificar: escrutinio insuficiente o reparto no verificable')
-    segment('Sin datos',r['missing'],'#E8EAED','Sin datos provinciales')
-    for b in (JUNTS,LEFT,OTHER):
-        for p in ordered:
-            if groups.get(p,OTHER)==b: segment(p,r['fixed'][p],color.get(p,PARTY_COLORS.get(norm(p),COLORS[b])),p+' · consolidado según criterio')
-    fig.update_layout(barmode='stack',height=170,margin=dict(l=5,r=5,t=35,b=0),xaxis=dict(range=[0,350],tickvals=[0,176,350],fixedrange=True),yaxis=dict(visible=False,fixedrange=True),legend=dict(orientation='h',y=-.12),uniformtext_minsize=9,uniformtext_mode='hide')
-    fig.add_vline(x=176,line_dash='dot',annotation_text='Mayoría 176',annotation_position='top')
-    st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
-    cols=st.columns(3)
-    for col,b in zip(cols,(RIGHT,LEFT,JUNTS)):
-        x=summary[b]
-        with col:
-            st.metric(b,x['fixed'],help='Consolidados según el margen y escrutinio elegidos; no son escaños proclamados definitivamente.')
-            st.caption(f"Reparto actual: {x['current']} · {x['in_play']} escaños en juego entre bloques")
-            if b!=JUNTS: st.write(f"**{max(0,176-x['fixed'])}** para alcanzar 176 desde los consolidados")
-            st.write(f"**{x['gain']}** opciones de ganar · **{x['loss']}** en riesgo de perder frente a otro bloque")
-    cols=st.columns(3)
-    cols[0].metric('Escaños en disputa',len(r['disputes']))
-    cols[1].metric('Sin clasificar / sin datos',r['unknown']+r['missing'])
-    cols[2].metric('Muy ajustados (≤ 0,5%)',sum(x['severity']=='Muy ajustada' for x in r['disputes']))
-    st.caption('Otros consolidados: '+str(summary[OTHER]['fixed']))
-    st.caption('Gris oscuro: escaños sensibles al margen elegido; gris claro: sin clasificación fiable. Consolidado no significa definitivo. Los recuentos por bloque se solapan y no representan ganancias simultáneas ni pronósticos. Cada escenario añade votos a una sola candidatura por provincia; no contempla trasvases ni cambios conjuntos. Incluso al 100%, el margen es una sensibilidad matemática, no votos pendientes confirmados. La fuente normalizada no facilita un recuento fiable de votos pendientes; no se estima a partir de las mesas escrutadas.')
-    st.subheader('¿Dónde están los escaños en juego?')
-    focus=st.selectbox('Ver escaños que afectan a', ['Todos los bloques']+list(BLOCKS),key='majority_filter_'+mode)
-    rows=[]
-    for x in r['disputes']:
-        if focus!='Todos los bloques' and not ((focus==x['holder'] and bool(x['targets']-{focus})) or (focus!=x['holder'] and focus in x['targets'])): continue
-        challengers=sorted(x['challengers'].items(),key=lambda kv:(kv[1],kv[0]))
-        rows.append({'Provincia':x['province'],'Escaño actual':f"{x['incumbent']} ({x['ordinal']}º)",'Bloque defensor':x['holder'],'Aspirantes y votos adicionales': ' · '.join(f'{p}: {number(v)}' for p,v in challengers),'Bloques aspirantes': ' / '.join(sorted(x['targets'])),'Menor margen':x['min_votes'],'Margen %':round(x['relative_pct'],3),'Intensidad':x['severity'],'Umbral (votos)':x['limit'],'Escrutado %':x['pct'],'Estado del recuento':'100% comunicado; no proclamado' if x['pct']==100 else 'En curso'})
-    if rows:
-        table=pd.DataFrame(rows)
-        st.dataframe(table,hide_index=True,use_container_width=True)
-        st.download_button('Descargar escaños en juego CSV',table.to_csv(index=False).encode('utf-8-sig'),'escanos-en-juego.csv','text/csv')
-    else: st.info('No hay escaños clasificados en disputa para esta selección y criterio.')
-    if r['coverage']:
-        with st.expander('Circunscripciones todavía sin clasificar'):
-            st.dataframe(pd.DataFrame([{'Provincia':PROVINCES[c][0],'Motivo':reason,'Escaños':n} for c,reason,n in r['coverage']]),hide_index=True,use_container_width=True)
+    with dashboard:
+        r=cached_radar(provinces,groups,relative_pct,minimum_pct)
+        summary=block_summary(r,groups)
+        st.caption(f'Margen: {relative_pct:g}% de votos válidos · escrutinio mínimo: {minimum_pct}%')
+        fig=go.Figure()
+        ordered=sorted(r['fixed'],key=lambda p:(BLOCKS.index(groups.get(p,OTHER)), -r['fixed'][p],p))
+        def segment(label,n,c,caption):
+            if not n: return
+            fig.add_trace(go.Bar(name=label,x=[n],y=['Congreso'],orientation='h',marker_color=c,text=[str(n) if n>=8 else ''],textposition='inside',insidetextanchor='middle',hovertemplate=caption+': %{x} escaños<extra></extra>'))
+        for b in (RIGHT,):
+            for p in ordered:
+                if groups.get(p,OTHER)==b: segment(p,r['fixed'][p],color.get(p,PARTY_COLORS.get(norm(p),COLORS[b])),p+' · consolidado según criterio')
+        segment('En disputa',len(r['disputes']),'#9299A3','En disputa por margen')
+        segment('Sin clasificar',r['unknown'],'#D1D5DB','Sin clasificar: escrutinio insuficiente o reparto no verificable')
+        segment('Sin datos',r['missing'],'#E8EAED','Sin datos provinciales')
+        for b in (JUNTS,LEFT,OTHER):
+            for p in ordered:
+                if groups.get(p,OTHER)==b: segment(p,r['fixed'][p],color.get(p,PARTY_COLORS.get(norm(p),COLORS[b])),p+' · consolidado según criterio')
+        fig.update_layout(barmode='stack',height=135,margin=dict(l=5,r=5,t=28,b=0),xaxis=dict(range=[0,350],tickvals=[0,176,350],fixedrange=True),yaxis=dict(visible=False,fixedrange=True),legend=dict(orientation='h',y=-.12),uniformtext_minsize=9,uniformtext_mode='hide')
+        fig.add_vline(x=176,line_dash='dot',annotation_text='Mayoría 176',annotation_position='top')
+        st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
+        short_labels={RIGHT:'PP + Vox',LEFT:'PSOE + izquierda + nacionalistas (sin Junts)',JUNTS:'Junts'}
+        for b in (RIGHT,LEFT,JUNTS):
+            x=summary[b]
+            needed=f" · **{max(0,176-x['fixed'])}** para 176" if b!=JUNTS else ''
+            st.markdown(f"**{short_labels[b]}** · **{x['fixed']}** consolidados · **{x['in_play']}** en juego{needed}")
+            st.caption(f"Actual: {x['current']} · Puede ganar {x['gain']} / perder {x['loss']} frente a otro bloque")
+        st.markdown(f"**{len(r['disputes'])}** en disputa · **{r['unknown']+r['missing']}** sin evaluar · **{sum(x['severity']=='Muy ajustada' for x in r['disputes'])}** muy ajustados (≤ 0,5%)")
+        if summary[OTHER]['fixed']: st.caption(f"Otros consolidados: {summary[OTHER]['fixed']}")
+        st.caption('Consolidados según el margen, no definitivos. Los escaños en juego de los bloques pueden solaparse.')
+        with st.expander('Cómo interpretar los márgenes'):
+            st.markdown('Gris oscuro: escaños sensibles al margen; gris claro: sin clasificación fiable. Cada escenario añade votos a una sola candidatura por provincia; no es una predicción ni una estimación de votos pendientes. Incluso al 100%, el margen mide sensibilidad matemática. Los bloques son agrupaciones analíticas, no pactos.')
+        st.subheader('¿Dónde están los escaños en juego?')
+        focus=st.selectbox('Ver escaños que afectan a', ['Todos los bloques']+list(BLOCKS),key='majority_filter_'+mode)
+        rows=[]
+        for x in r['disputes']:
+            if focus!='Todos los bloques' and not ((focus==x['holder'] and bool(x['targets']-{focus})) or (focus!=x['holder'] and focus in x['targets'])): continue
+            challengers=sorted(x['challengers'].items(),key=lambda kv:(kv[1],kv[0]))
+            rows.append({'Provincia':x['province'],'Escaño actual':f"{x['incumbent']} ({x['ordinal']}º)",'Bloque defensor':x['holder'],'Aspirantes y votos adicionales': ' · '.join(f'{p}: {number(v)}' for p,v in challengers),'Bloques aspirantes': ' / '.join(sorted(x['targets'])),'Menor margen':x['min_votes'],'Margen %':round(x['relative_pct'],3),'Intensidad':x['severity'],'Umbral (votos)':x['limit'],'Escrutado %':x['pct'],'Estado del recuento':'100% comunicado; no proclamado' if x['pct']==100 else 'En curso'})
+        if rows:
+            table=pd.DataFrame(rows)
+            primary=['Provincia','Escaño actual','Aspirantes y votos adicionales','Margen %','Escrutado %','Intensidad']
+            st.dataframe(table[primary],hide_index=True,use_container_width=True)
+            with st.expander('Ver detalle completo de las disputas'):
+                st.dataframe(table,hide_index=True,use_container_width=True)
+            st.download_button('Descargar escaños en juego CSV',table.to_csv(index=False).encode('utf-8-sig'),'escanos-en-juego.csv','text/csv')
+        else: st.info('No hay escaños clasificados en disputa para esta selección y criterio.')
+        if r['coverage']:
+            with st.expander('Circunscripciones todavía sin clasificar'):
+                st.dataframe(pd.DataFrame([{'Provincia':PROVINCES[c][0],'Motivo':reason,'Escaños':n} for c,reason,n in r['coverage']]),hide_index=True,use_container_width=True)
 
 
 def render():
