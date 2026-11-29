@@ -22,7 +22,7 @@ allowed=list(PROVINCES) if region=='Todas' else REGIONS[region]
 prov=st.sidebar.selectbox('Circunscripción',['Todas']+[PROVINCES[c][0] for c in allowed])
 relative_pct=st.sidebar.slider('Margen máximo (% de votos válidos provinciales)',0.1,10.0,2.0,0.1,format='%.1f %%')
 st.sidebar.caption('Muy ajustada: hasta 0,5%; alta: hasta 1%; moderada: hasta 2%. Se usa el total válido contabilizado en cada provincia.')
-minimum_pct=st.sidebar.slider('Escrutinio mínimo para clasificar escaños (%)',0,100,90,5)
+minimum_pct=st.sidebar.slider('Escrutinio provincial mínimo para clasificar escaños (%)',0,100,40,5,key='minimum_pct_v40')
 upload=st.sidebar.file_uploader('JSON normalizado',type='json') if mode=='Importar JSON' else None
 st.sidebar.caption('Los filtros geográficos de esta barra afectan a la participación. El explorador provincial tiene sus propios filtros. No modifican el total nacional. Ningún dato es una predicción electoral.')
 if st.sidebar.button('Actualizar ahora'): st.cache_data.clear(); st.rerun()
@@ -138,7 +138,7 @@ def render_majorities(provinces,color,live):
             for p in sorted(relevant_others,key=lambda p:(-r['current'].get(p,0),p)):
                 gains=sum(p in x['challengers'] for x in r['disputes'])
                 st.caption(f"{p}: {r['current'].get(p,0)} actuales · {r['fixed'].get(p,0)} consolidados · {gains} plazas a las que aspira")
-        st.caption('Consolidados según el margen, no definitivos. Los escaños en juego de los bloques pueden solaparse.')
+        st.caption('Consolidados según el margen y el mínimo de escrutinio seleccionado, no definitivos. Con escrutinio bajo pueden cambiar sustancialmente. Los escaños en juego de los bloques pueden solaparse.')
         with st.expander('Cómo interpretar los márgenes'):
             st.markdown('Gris oscuro: escaños sensibles al margen; gris claro: sin clasificación fiable. Cada escenario añade votos a una sola candidatura por provincia; no es una predicción ni una estimación de votos pendientes. Incluso al 100%, el margen mide sensibilidad matemática. Los bloques son agrupaciones analíticas, no pactos.')
         st.subheader('¿Dónde están los escaños en juego?')
