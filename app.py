@@ -16,7 +16,7 @@ st.caption('Congreso · 350 diputados · mayoría absoluta: 176')
 try: key=st.secrets.get('GENERALES29N_API_KEY',os.getenv('GENERALES29N_API_KEY',''))
 except Exception: key=os.getenv('GENERALES29N_API_KEY','')
 mode=st.sidebar.radio('Fuente de datos',['Directo · 29N Responde (sin clave)','Directo · Generales29N (API)','Histórico 2023 · Generales29N','Demostración ficticia','Importar JSON'])
-refresh=st.sidebar.checkbox('Actualizar automáticamente cada 30 segundos',value=True)
+refresh=st.sidebar.checkbox('Actualizar automáticamente cada 15 segundos',value=True)
 region=st.sidebar.selectbox('Comunidad autónoma',['Todas']+list(REGIONS))
 allowed=list(PROVINCES) if region=='Todas' else REGIONS[region]
 prov=st.sidebar.selectbox('Circunscripción',['Todas']+[PROVINCES[c][0] for c in allowed])
@@ -24,7 +24,7 @@ relative_pct=st.sidebar.slider('Margen máximo (% de votos válidos provinciales
 st.sidebar.caption('Muy ajustada: hasta 0,5%; alta: hasta 1%; moderada: hasta 2%. Se usa el total válido contabilizado en cada provincia.')
 minimum_pct=st.sidebar.slider('Escrutinio mínimo para clasificar escaños (%)',0,100,90,5)
 upload=st.sidebar.file_uploader('JSON normalizado',type='json') if mode=='Importar JSON' else None
-st.sidebar.caption('Los filtros afectan al radar y al detalle, no al total nacional. Ningún dato es una predicción electoral.')
+st.sidebar.caption('Los filtros geográficos de esta barra afectan a la participación. El explorador provincial tiene sus propios filtros. No modifican el total nacional. Ningún dato es una predicción electoral.')
 if st.sidebar.button('Actualizar ahora'): st.cache_data.clear(); st.rerun()
 
 @st.cache_data(ttl=15,show_spinner=False)
@@ -223,6 +223,103 @@ def render_turnout(rows,live):
             else: st.caption('Sin datos provinciales para la selección.')
     st.caption('Avances de participación, no porcentaje de escrutinio. Las diferencias se expresan en puntos porcentuales.')
 
+def render_provincial(provinces,d,c,color):
+    st.subheader('Explorador provincial')
+    st.caption('Consulta el reparto actual y los márgenes de cada circunscripción sin cambiar el total nacional.')
+    selected_region=st.selectbox('Comunidad autónoma',['Toda España']+sorted(REGIONS),key='explorer_region_'+mode)
+    region_codes=list(PROVINCES) if selected_region=='Toda España' else REGIONS[selected_region]
+    region_codes=sorted(region_codes,key=lambda k:PROVINCES[k][0])
+    selected_code=st.selectbox('Provincia / circunscripción',['Todas']+region_codes,format_func=lambda k:k if k=='Todas' else PROVINCES[k][0],key='explorer_province_'+mode+'_'+selected_region)
+    codes=region_codes if selected_code=='Todas' else [selected_code]
+    filt=d[d['Código'].isin(codes)].copy()
+    snapshots={p['code']:p for p in provinces}
+    def party_color(p):
+        return color.get(p,PARTY_COLORS.get(norm(p),COLORS[default_block(p,mode=='Demostración ficticia')]))
+    def fmt_pct(v,decimals=2):
+        return '—' if pd.isna(v) else f'{float(v):.{decimals}f}'.replace('.',',')+' %'
+    def chip(p,n):
+        return (f'<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;'
+                f'border:1px solid rgba(128,128,128,.3);border-radius:5px;margin:2px;font-size:.78rem">'
+                f'<span style="width:8px;height:8px;background:{party_color(p)};border-radius:2px"></span>'
+                f'{escape(str(p))} <strong>{int(n)}</strong></span>')
+    def html_table(headers,rows,widths):
+        head=''.join(f'<th scope="col" style="width:{w};padding:8px 4px;text-align:{align};font-size:.76rem;opacity:.8;border-bottom:1px solid rgba(128,128,128,.45)">{escape(h)}</th>' for h,w,align in zip(headers,widths,['left']+['right']*(len(headers)-1)))
+        body=''.join('<tr>'+''.join(f'<td style="padding:9px 4px;vertical-align:middle;overflow-wrap:anywhere;border-bottom:1px solid rgba(128,128,128,.18);text-align:{align};font-variant-numeric:tabular-nums">{cell}</td>' for cell,align in zip(row,['left']+['right']*(len(headers)-1)))+'</tr>' for row in rows)
+        st.markdown('<table style="width:100%;table-layout:fixed;border-collapse:collapse;font-size:.85rem"><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table>',unsafe_allow_html=True)
+    results_tab,margins_tab=st.tabs(['Resultados','Márgenes de escaño'])
+    with results_tab:
+        if selected_code=='Todas':
+            sort_by=st.selectbox('Ordenar circunscripciones',['Nombre','Mayor escrutinio','Menor escrutinio','Más escaños'],key='explorer_order_'+mode)
+            ordered=list(codes)
+            if sort_by=='Mayor escrutinio': ordered.sort(key=lambda k:-(snapshots.get(k,{}).get('pct') or 0))
+            elif sort_by=='Menor escrutinio': ordered.sort(key=lambda k:snapshots.get(k,{}).get('pct') or 0)
+            elif sort_by=='Más escaños': ordered.sort(key=lambda k:-PROVINCES[k][1])
+            rows=[]
+            for k in ordered:
+                p=snapshots.get(k)
+                name=escape(PROVINCES[k][0])
+                if p is None:
+                    rows.append((f'<strong>{name}</strong>', '—','<span style="opacity:.65">Sin datos</span>'))
+                    continue
+                local=filt[(filt['Código']==k)&(filt['Escaños']>0)].sort_values(['Escaños','Votos'],ascending=False)
+                seats=''.join(chip(row['Partido'],row['Escaños']) for _,row in local.iterrows())
+                progress=max(0,min(100,float(p['pct'] or 0)))
+                rows.append((f'<strong>{name}</strong><div style="font-size:.72rem;opacity:.7">{p["seats"]} escaños</div>',
+                    f'<strong>{fmt_pct(p["pct"])}</strong><div style="background:rgba(128,128,128,.18);height:4px;border-radius:4px;margin-top:5px"><div style="height:4px;width:{progress:.2f}%;background:#748da8;border-radius:4px"></div></div>',
+                    seats or '—'))
+            html_table(['Provincia','Escrutado','Reparto provisional'],rows,['28%','23%','49%'])
+            st.caption('Selecciona una provincia arriba para ver votos, porcentajes y escaños por candidatura.')
+        elif filt.empty:
+            st.info('Aún no hay resultados para esta circunscripción.')
+        else:
+            p=snapshots[selected_code]
+            st.markdown(f'**{PROVINCES[selected_code][0]}** · {fmt_pct(p["pct"])} escrutado · {p["seats"]} escaños · {number(p["valid"])} votos válidos')
+            only_seats=st.checkbox('Solo candidaturas con escaños',value=False,key='explorer_only_seats_'+mode)
+            local=filt.sort_values('Votos',ascending=False)
+            if only_seats: local=local[local['Escaños']>0]
+            rows=[]
+            for _,row in local.iterrows():
+                party=row['Partido']; share=float(row['% válidos']); seats=int(row['Escaños'])
+                label=f'<span style="display:inline-block;width:8px;height:8px;background:{party_color(party)};border-radius:2px;margin-right:5px"></span><strong>{escape(str(party))}</strong>'
+                bar=f'<strong>{fmt_pct(share)}</strong><div style="height:4px;background:rgba(128,128,128,.15);border-radius:3px;margin-top:5px"><div style="height:4px;background:{party_color(party)};width:{max(0,min(100,share)):.2f}%;border-radius:3px"></div></div>'
+                rows.append((label,number(int(row['Votos'])),bar,f'<strong>{seats}</strong>' if seats else '—'))
+            html_table(['Partido','Votos','% válidos','Esc.'],rows,['34%','24%','26%','16%'])
+            st.caption('Reparto provisional. El porcentaje se calcula sobre los votos válidos, incluidos los blancos.')
+        if not filt.empty:
+            st.download_button('Descargar resultados de la selección (CSV)',filt.drop(columns='Código').to_csv(index=False).encode('utf-8-sig'),'resultados-seleccion.csv','text/csv',key='explorer_results_csv_'+mode)
+    with margins_tab:
+        st.caption('Votos adicionales mínimos para ganar otro escaño, manteniendo fijas las demás candidaturas y los votos en blanco. No es una probabilidad.')
+        if c.empty:
+            st.info('No hay márgenes calculables en esta publicación.')
+        else:
+            local=c[c['Código'].isin(codes)].copy()
+            parties=sorted(set(local['Aspira'])|set(local['Defiende']))
+            chosen=st.selectbox('Candidatura',['Todas']+parties,key='explorer_margin_party_'+mode)
+            if chosen!='Todas': local=local[(local['Aspira']==chosen)|(local['Defiende']==chosen)]
+            scope=st.radio('Mostrar',['En disputa según el criterio','Todos los márgenes calculables'],horizontal=True,key='explorer_margin_scope_'+mode)
+            if scope=='En disputa según el criterio':
+                local=local[(local['Votos adicionales']<=local['Votos válidos'].map(lambda v:relative_limit(int(v),relative_pct)))&(local['Escrutado %']>=minimum_pct)]
+            else: st.caption('Incluye provincias con escrutinio inferior al mínimo configurado: los márgenes pueden cambiar considerablemente.')
+            order=st.selectbox('Orden de los márgenes',['Menor margen relativo','Menos votos adicionales','Provincia'],key='explorer_margin_order_'+mode)
+            order_col={'Menor margen relativo':'% sobre válidos actuales','Menos votos adicionales':'Votos adicionales','Provincia':'Provincia'}[order]
+            local=local.sort_values(order_col)
+            if local.empty:
+                st.info('No hay márgenes para esta selección y criterio.')
+            else:
+                limit=st.selectbox('Filas visibles',[15,30,60,'Todas'],key='explorer_margin_limit_'+mode)
+                visible=local if limit=='Todas' else local.head(limit)
+                rows=[]
+                for _,row in visible.iterrows():
+                    p=escape(str(row['Provincia']))
+                    defender=escape(str(row['Defiende'])); challenger=escape(str(row['Aspira']))
+                    rows.append((f'<strong>{p}</strong><div style="font-size:.72rem;opacity:.7">{fmt_pct(row["Escrutado %"])} escr.</div>',
+                        f'<span style="color:inherit">{defender}</span>',
+                        f'<strong>{challenger}</strong>',
+                        f'<strong>+{number(int(row["Votos adicionales"]))}</strong><div style="font-size:.72rem;opacity:.7">{fmt_pct(row["% sobre válidos actuales"],3)}</div>'))
+                html_table(['Provincia','Defiende','Aspira','Votos +'],rows,['28%','24%','24%','24%'])
+                st.caption(f'Mostrando {len(visible)} de {len(local)} márgenes. Un escaño puede tener varios aspirantes.')
+                st.download_button('Descargar márgenes de la selección (CSV)',local.drop(columns='Código').to_csv(index=False).encode('utf-8-sig'),'margenes-seleccion.csv','text/csv',key='explorer_margins_csv_'+mode)
+
 def render():
     live=mode.startswith('Directo'); stamp=None; meta={}; errors=[]; provinces=[]; turnout=[]
     label=''
@@ -301,24 +398,7 @@ def render():
         selection=st.multiselect('Sumar escaños de candidaturas (simulador de mayorías)',party['Partido'].tolist())
         if selection:
             n=sum(totals[p] for p in selection); st.metric('Escaños de la selección',n,delta=f'{n-176:+} respecto a 176')
-    st.subheader('Radar del último escaño y siguientes escaños')
-    st.caption('Votos adicionales mínimos para que una candidatura gane un escaño manteniendo fijas las demás, incluido el blanco. No es una probabilidad ni un trasvase de votos. Los márgenes a bajo escrutinio son especialmente inestables.')
-    codes=allowed if prov=='Todas' else [k for k in allowed if PROVINCES[k][0]==prov]
-    filt=d[d['Código'].isin(codes)]
-    if not c.empty:
-        c=c[c['Código'].isin(codes)].sort_values('% sobre válidos actuales')
-        parties=sorted(set(c['Aspira'])|set(c['Defiende']))
-        pfilter=st.selectbox('Candidatura (aspira o defiende)',['Todas']+parties,key='partfilter_'+mode)
-        if pfilter!='Todas': c=c[(c['Aspira']==pfilter)|(c['Defiende']==pfilter)]
-        allm=st.checkbox('Mostrar también márgenes superiores al umbral',value=False,key='allm_'+mode)
-        if not allm: c=c[(c['Votos adicionales']<=c['Votos válidos'].map(lambda v:relative_limit(int(v),relative_pct))) & (c['Escrutado %']>=minimum_pct)]
-        c=c.assign(**{'% sobre válidos actuales':c['% sobre válidos actuales'].round(3)})
-        st.dataframe(c.drop(columns='Código'),hide_index=True,use_container_width=True)
-        st.download_button('Descargar radar CSV',c.to_csv(index=False).encode('utf-8-sig'),'radar.csv','text/csv')
-    else: st.info('No hay márgenes calculables en esta publicación.')
-    st.subheader('Resultados por circunscripción')
-    st.dataframe(filt.drop(columns='Código').sort_values(['Provincia','Votos'],ascending=[True,False]),hide_index=True,use_container_width=True)
-    st.download_button('Descargar resultados CSV',d.to_csv(index=False).encode('utf-8-sig'),'resultados.csv','text/csv')
+    render_provincial(provinces,d,c,color)
     if live:
         signature=tuple(sorted((p['code'],tuple(sorted(p['votes'].items())),p['blank']) for p in provinces))
         snapshot={(r['Código'],r['Partido']):r['Escaños'] for r in detail}
