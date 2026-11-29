@@ -92,7 +92,47 @@ def render_dispute_cards(cards,color):
     if parts:
         st.markdown('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;width:100%;max-width:100%;box-sizing:border-box">'+''.join(parts)+'</div>',unsafe_allow_html=True)
 
-def render_majorities(provinces,color,live):
+def render_unrepresented_votes(details):
+    """Votes cast for lists with zero seats in the same constituency."""
+    totals=Counter()
+    lost=Counter()
+    by_party={b:Counter() for b in BLOCKS}
+    for row in details[['Partido','Votos','Escaños']].itertuples(index=False,name=None):
+        party,votes,seats=row
+        b=default_block(party,mode=='Demostración ficticia')
+        totals[b]+=int(votes)
+        if int(seats)==0:
+            lost[b]+=int(votes)
+            by_party[b][party]+=int(votes)
+    st.subheader('Votos sin escaño por bloque')
+    st.caption('Votos a candidaturas que no obtienen ningún diputado en su circunscripción, aunque sí tengan representación en otras. Recuento provisional.')
+    labels={RIGHT:'Derecha',LEFT:'Izquierda y nacionalistas',JUNTS:'Junts',OTHER:'Otros'}
+    cards=[]
+    for b in (RIGHT,LEFT):
+        share=100*lost[b]/totals[b] if totals[b] else 0
+        pct=f'{share:.2f}'.replace('.',',')
+        cards.append(
+            f'<div style="min-width:0;box-sizing:border-box;border:1px solid rgba(128,128,128,.25);border-left:4px solid {COLORS[b]};border-radius:9px;padding:12px;overflow-wrap:anywhere">'
+            f'<div style="font-size:.87rem;font-weight:650">{escape(labels[b])}</div>'
+            f'<div style="font-size:clamp(1.35rem,5vw,2rem);font-weight:750;color:{COLORS[b]};font-variant-numeric:tabular-nums">{number(lost[b])}</div>'
+            f'<div style="font-size:.78rem">votos sin escaño · <strong>{pct} %</strong> de los votos del bloque</div>'
+            f'<div style="height:5px;border-radius:4px;background:rgba(128,128,128,.18);margin-top:8px"><div style="height:5px;width:{share:.2f}%;border-radius:4px;background:{COLORS[b]}"></div></div></div>')
+    st.markdown('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px;width:100%;max-width:100%">'+''.join(cards)+'</div>',unsafe_allow_html=True)
+    st.caption(f'Total derecha + izquierda y nacionalistas: {number(lost[RIGHT]+lost[LEFT])} · Junts: {number(lost[JUNTS])} · Otros: {number(lost[OTHER])}.')
+    with st.expander('Desglose de votos sin escaño por candidatura'):
+        for b in BLOCKS:
+            st.markdown(f'**{labels[b]} · {number(lost[b])} votos**')
+            if not lost[b]:
+                st.caption('Sin votos de este tipo en los datos recibidos.')
+                continue
+            rows=[]
+            for party,n in by_party[b].most_common():
+                if n:
+                    rows.append(f'<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;padding:6px 0;border-bottom:1px solid rgba(128,128,128,.18)"><span style="min-width:0;overflow-wrap:anywhere">{escape(str(party))}</span><strong>{number(n)}</strong></div>')
+            st.markdown(''.join(rows),unsafe_allow_html=True)
+    st.caption('No incluye votos blancos, nulos ni restos de candidaturas que sí obtienen escaños. Solo se contabilizan las circunscripciones recibidas; no se aplica el mínimo del 40 % reservado al radar de disputas.')
+
+def render_majorities(provinces,color,live,details=None):
     names=sorted({k for p in provinces for k in p['votes']})
     # Recompute the explicit grouping on each refresh, including newly reported parties.
     dashboard=st.container()
@@ -174,6 +214,8 @@ def render_majorities(provinces,color,live):
         st.caption('Consolidados según el margen y el mínimo de escrutinio seleccionado, no definitivos. Con escrutinio bajo pueden cambiar sustancialmente. Los escaños en juego de los bloques pueden solaparse.')
         with st.expander('Cómo interpretar los márgenes'):
             st.markdown('Gris oscuro: escaños sensibles al margen; gris claro: sin clasificación fiable. Cada escenario añade votos a una sola candidatura por provincia; no es una predicción ni una estimación de votos pendientes. Incluso al 100%, el margen mide sensibilidad matemática. Los bloques son agrupaciones analíticas, no pactos.')
+        if details is not None and not details.empty:
+            render_unrepresented_votes(details)
         st.subheader('¿Dónde están los escaños en juego?')
         focus=st.selectbox('Bloque afectado', ['Todos los bloques']+list(BLOCKS),key='majority_filter_'+mode)
         with st.expander('Filtros de las disputas'):
@@ -426,7 +468,7 @@ def render():
         with st.expander('Avisos del motor electoral',expanded=True): st.write('\n\n'.join(warnings))
     color={k:v for p in provinces for k,v in p['colors'].items() if isinstance(v,str) and __import__('re').fullmatch(r'#[0-9A-Fa-f]{6}',v)}
     if meta.get('counted_pct') is not None: st.progress(float(meta['counted_pct'])/100,text=f"Escrutinio nacional comunicado: {meta['counted_pct']} %")
-    render_majorities(provinces,color,live)
+    render_majorities(provinces,color,live,d)
     cols=st.columns(4); cols[0].metric('Circunscripciones',f'{len(provinces)}/52'); cols[1].metric('Escaños asignados',f'{all_seats}/350'); cols[2].metric('Votos válidos recibidos',number(valid)); cols[3].metric('Provincias con margen ≤ umbral',0 if c.empty else c[(c['Votos adicionales']<=c['Votos válidos'].map(lambda v:relative_limit(int(v),relative_pct))) & (c['Escrutado %']>=minimum_pct)]['Código'].nunique())
     party=pd.DataFrame([{'Partido':p,'Escaños':n,'Votos':votes.get(p,0)} for p,n in sorted(totals.items(),key=lambda x:-x[1]) if n])
     if not party.empty:
