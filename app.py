@@ -264,10 +264,9 @@ def render():
     if warnings:
         with st.expander('Avisos del motor electoral',expanded=True): st.write('\n\n'.join(warnings))
     color={k:v for p in provinces for k,v in p['colors'].items() if isinstance(v,str) and __import__('re').fullmatch(r'#[0-9A-Fa-f]{6}',v)}
-    render_majorities(provinces,color,live)
-    if live or turnout: render_turnout(turnout,live)
-    cols=st.columns(4); cols[0].metric('Circunscripciones',f'{len(provinces)}/52'); cols[1].metric('Escaños asignados',f'{all_seats}/350'); cols[2].metric('Votos válidos recibidos',number(valid)); cols[3].metric('Provincias con margen ≤ umbral',0 if c.empty else c[(c['Votos adicionales']<=c['Votos válidos'].map(lambda v:relative_limit(int(v),relative_pct))) & (c['Escrutado %']>=minimum_pct)]['Código'].nunique())
     if meta.get('counted_pct') is not None: st.progress(float(meta['counted_pct'])/100,text=f"Escrutinio nacional comunicado: {meta['counted_pct']} %")
+    render_majorities(provinces,color,live)
+    cols=st.columns(4); cols[0].metric('Circunscripciones',f'{len(provinces)}/52'); cols[1].metric('Escaños asignados',f'{all_seats}/350'); cols[2].metric('Votos válidos recibidos',number(valid)); cols[3].metric('Provincias con margen ≤ umbral',0 if c.empty else c[(c['Votos adicionales']<=c['Votos válidos'].map(lambda v:relative_limit(int(v),relative_pct))) & (c['Escrutado %']>=minimum_pct)]['Código'].nunique())
     party=pd.DataFrame([{'Partido':p,'Escaños':n,'Votos':votes.get(p,0)} for p,n in sorted(totals.items(),key=lambda x:-x[1]) if n])
     if not party.empty:
         st.subheader('Reparto de escaños')
@@ -311,6 +310,7 @@ def render():
         hist=st.session_state.get(histkey,[])
         if hist: st.dataframe(pd.DataFrame(hist[::-1]),hide_index=True,use_container_width=True)
         else: st.caption('Todavía no se han registrado cambios. El historial no persiste al cerrar la sesión.')
+    if live or turnout: render_turnout(turnout,live)
     st.caption('Fuentes: [29N Responde](https://29nresponde.es/es/resultados/) · [Generales29N](https://generales29n.com/datos/api/) · [RD 806/2026](https://www.boe.es/diario_boe/txt.php?id=BOE-A-2026-20742) · [LOREG, art. 163](https://www.boe.es/buscar/act.php?id=BOE-A-1985-11672#a163). Agrupación nacional por siglas exactas, sin fusionar coaliciones distintas.')
 
 @st.fragment(run_every='30s' if refresh and mode.startswith('Directo') else None)
