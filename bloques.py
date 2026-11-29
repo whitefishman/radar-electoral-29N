@@ -4,14 +4,14 @@ from decimal import Decimal
 from electoral import PROVINCES, allocate
 from fuentes import norm
 
-RIGHT='PP + Vox'
+RIGHT='PP + Vox + UPN'
 LEFT='PSOE + izquierda + nacionalistas (sin Junts)'
 JUNTS='Junts'
 OTHER='Otros / sin clasificar'
 BLOCKS=(RIGHT,LEFT,JUNTS,OTHER)
 COLORS={RIGHT:'#2474C6',LEFT:'#D83A43',JUNTS:'#209F9D',OTHER:'#777777'}
-PARTY_COLORS={'pp':'#2474C6','vox':'#63A52E','psoe':'#E23740','psc':'#E23740','sumar':'#A23783','podemos':'#693B96','erc':'#E3A525','bng':'#26A4D3','ehbildu':'#94AA38','eajpnv':'#168848','pnv':'#168848','junts':'#29A9A7','juntspercatalunya':'#29A9A7','cc':'#E5C333','a':'#2474C6','b':'#E23740','c':'#63A52E','d':'#A23783','e':'#29A9A7','f':'#777777'}
-ALIASES={RIGHT:{'pp','partidopopular','vox','ppforo'},LEFT:{'psoe','psoepsc','pscpsoe','psc','psdegpsoe','psepsoe','psnpsoe','psibpsoe','sumar','movimientosumar','podemos','iu','izquierdaunida','encomupodem','compromis','compromissumar','sumarcompromis','mes','mespermallorca','erc','esquerrarepublicana','esquerrarepublicanadecatalunya','ehbildu','bildu','bng','eajpnv','pnv','coalicioncanaria','cc','cca','ccpnc','nuevacanarias','nc','ncbc','chuntaaragonesista','cha','adelanteandalucia','batzarre','geroabai','madridmas','masmadrid','maspais','sumareuia','sumarecp','sumargalicia','sumarmovimentosumar','sumarib','sumarmes','ercsobiranistes','pscpscpsoe','ehbai','eaj','bngeu','nuevacanariasbloquecanarista'},JUNTS:{'junts','juntspercatalunya','juntscat','jxcat','juntsxcat'}}
+PARTY_COLORS={'pp':'#2474C6','vox':'#63A52E','upn':'#294D86','uniondelpueblonavarro':'#294D86','psoe':'#E23740','psc':'#E23740','sumar':'#A23783','podemos':'#693B96','erc':'#E3A525','bng':'#26A4D3','ehbildu':'#94AA38','eajpnv':'#168848','pnv':'#168848','junts':'#29A9A7','juntspercatalunya':'#29A9A7','cc':'#E5C333','a':'#2474C6','b':'#E23740','c':'#63A52E','d':'#A23783','e':'#29A9A7','f':'#777777'}
+ALIASES={RIGHT:{'pp','partidopopular','vox','ppforo','upn','uniondelpueblonavarro'},LEFT:{'psoe','psoepsc','pscpsoe','psc','psdegpsoe','psepsoe','psnpsoe','psibpsoe','sumar','movimientosumar','podemos','iu','izquierdaunida','encomupodem','compromis','compromissumar','sumarcompromis','mes','mespermallorca','erc','esquerrarepublicana','esquerrarepublicanadecatalunya','ehbildu','bildu','bng','eajpnv','pnv','coalicioncanaria','cc','cca','ccpnc','nuevacanarias','nc','ncbc','chuntaaragonesista','cha','adelanteandalucia','batzarre','geroabai','madridmas','masmadrid','maspais','sumareuia','sumarecp','sumargalicia','sumarmovimentosumar','sumarib','sumarmes','ercsobiranistes','pscpscpsoe','ehbai','eaj','bngeu','nuevacanariasbloquecanarista'},JUNTS:{'junts','juntspercatalunya','juntscat','jxcat','juntsxcat'}}
 
 def default_block(p,demonstration=False):
     n=norm(p)
