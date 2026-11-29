@@ -61,19 +61,16 @@ def cached_radar(provinces,groups,relative_pct,minimum_pct):
 
 def render_majorities(provinces,color,live):
     names=sorted({k for p in provinces for k in p['votes']})
-    # Explicit, editable political grouping; not an assumption about investiture votes.
+    # Recompute the explicit grouping on each refresh, including newly reported parties.
     dashboard=st.container()
-    with st.expander('Configurar bloques políticos'):
-        st.caption('Agrupación analítica, no previsión de pactos. UPN se incluye en el bloque de derecha. PNV y CC se incluyen inicialmente en el grupo de nacionalistas; las siglas no reconocidas quedan en Otros. Ajusta las listas según la composición de las candidaturas.')
-        options=names
-        groups={p:default_block(p,mode=='Demostración ficticia') for p in names}
-        for b in (RIGHT,LEFT,JUNTS):
-            chosen=st.multiselect(b,options,default=[p for p in options if groups[p]==b],key='group_'+mode+'_'+b)
-            options=[p for p in options if p not in chosen]
-            for p in chosen: groups[p]=b
-            for p in options:
-                if groups[p]==b: groups[p]=OTHER
-        for p in options: groups[p]=OTHER
+    groups={p:default_block(p,mode=='Demostración ficticia') for p in names}
+    with st.expander('Composición de los bloques políticos'):
+        st.markdown('**Derecha:** PP, Vox y UPN. **Izquierda y nacionalistas:** PSOE, Frente Amplio (y sus confluencias), Podemos, Sumar, ERC, EH Bildu, PNV, BNG y CC. **Junts:** separado. El resto de candidaturas no se suma a ninguno de los dos bloques.')
+        st.caption('Criterio analítico basado en los apoyos de la [investidura del 16/11/2023](https://www.congreso.es/es/notas-de-prensa?_notasprensa_mvcPath=detalle&_notasprensa_notaId=45970), adaptado a las candidaturas del 29N. No presupone futuros pactos.')
+        if names:
+            for b in BLOCKS:
+                assigned=[p for p in names if groups[p]==b]
+                if assigned: st.caption(b+': '+', '.join(assigned))
     with dashboard:
         r=cached_radar(provinces,groups,relative_pct,minimum_pct)
         summary=block_summary(r,groups)
@@ -115,7 +112,15 @@ def render_majorities(provinces,color,live):
                 f'<div style="font-size:0.78rem;opacity:0.82">Actual: {x["current"]} · Puede ganar {x["gain"]} / perder {x["loss"]} frente a otro bloque</div></div>',
                 unsafe_allow_html=True)
         st.markdown(f"**{len(r['disputes'])}** en disputa · **{r['unknown']+r['missing']}** sin evaluar · **{sum(x['severity']=='Muy ajustada' for x in r['disputes'])}** muy ajustados (≤ 0,5%)")
-        if summary[OTHER]['fixed']: st.caption(f"Otros consolidados: {summary[OTHER]['fixed']}")
+        other=summary[OTHER]
+        relevant_others={p for p,n in r['current'].items() if n and groups.get(p,OTHER)==OTHER}
+        for dispute in r['disputes']:
+            relevant_others.update(p for p in dispute['challengers'] if groups.get(p,OTHER)==OTHER)
+        if relevant_others:
+            st.markdown(f"**Otros partidos · {other['fixed']} consolidados · {other['in_play']} en juego**")
+            for p in sorted(relevant_others,key=lambda p:(-r['current'].get(p,0),p)):
+                gains=sum(p in x['challengers'] for x in r['disputes'])
+                st.caption(f"{p}: {r['current'].get(p,0)} actuales · {r['fixed'].get(p,0)} consolidados · {gains} plazas a las que aspira")
         st.caption('Consolidados según el margen, no definitivos. Los escaños en juego de los bloques pueden solaparse.')
         with st.expander('Cómo interpretar los márgenes'):
             st.markdown('Gris oscuro: escaños sensibles al margen; gris claro: sin clasificación fiable. Cada escenario añade votos a una sola candidatura por provincia; no es una predicción ni una estimación de votos pendientes. Incluso al 100%, el margen mide sensibilidad matemática. Los bloques son agrupaciones analíticas, no pactos.')
