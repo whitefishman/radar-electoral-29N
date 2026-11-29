@@ -154,19 +154,31 @@ def render_majorities(provinces,color,live):
                 st.dataframe(pd.DataFrame([{'Provincia':PROVINCES[c][0],'Motivo':reason,'Escaños':n} for c,reason,n in r['coverage']]),hide_index=True,use_container_width=True)
 
 
+# Published national advances, entered manually from Interior figures
+# reproduced by RTVE, 29 November 2026, 18:18 CET. Not a live feed.
+INTERIOR_ADVANCES=(
+    {'scope':'00','hour':'14:00','pct':45.74,'ref':40.48,'manual':True},
+    {'scope':'00','hour':'18:00','pct':68.16,'ref':53.13,'manual':True},
+)
+
 def render_turnout(rows,live):
+    if live:
+        present={(x['scope'],x['hour']) for x in rows}
+        rows=[*rows,*[dict(x) for x in INTERIOR_ADVANCES if (x['scope'],x['hour']) not in present]]
     st.subheader('Participación')
     national=[x for x in rows if x['scope']=='00']
     if national:
-        latest=max(national,key=lambda x:x['hour'])
-        current=f"{latest['pct']:.2f}".replace('.',',')
-        old=latest['ref']
-        st.markdown(f"**{current} %** · avance de las {latest['hour']}")
-        if old is not None:
-            delta=f"{latest['pct']-old:+.2f}".replace('.',',')
-            previous=f"{old:.2f}".replace('.',',')
-            st.caption(f"2023 a la misma hora: {previous} % · {delta} puntos")
-        else: st.caption('Comparación con 2023 no disponible en la fuente.')
+        for advance in sorted(national,key=lambda x:x['hour']):
+            current=f"{advance['pct']:.2f}".replace('.',',')
+            old=advance['ref']
+            comparison=''
+            if old is not None:
+                previous=f"{old:.2f}".replace('.',',')
+                delta=f"{advance['pct']-old:+.2f}".replace('.',',')
+                comparison=f" · 2023: {previous} % ({delta} pp)"
+            st.markdown(f"**{advance['hour']} · {current} %**{comparison}")
+        if any(x.get('manual') for x in national):
+            st.caption('Fuente: Ministerio del Interior, datos difundidos por [RTVE (18:18, 29/11/2026)](https://www.rtve.es/noticias/20261129/elecciones-2026-datos-participacion/17321123.shtml). Avances nacionales incorporados manualmente mientras no los facilite el proveedor. Datos provisionales.')
     elif live:
         st.caption('A la espera del avance nacional de participación (14:00 y 18:00).')
     if rows:
