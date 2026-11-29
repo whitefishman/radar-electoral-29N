@@ -64,7 +64,7 @@ def render_majorities(provinces,color,live):
     # Explicit, editable political grouping; not an assumption about investiture votes.
     dashboard=st.container()
     with st.expander('Configurar bloques políticos'):
-        st.caption('Agrupación analítica, no previsión de pactos. PNV y CC se incluyen inicialmente en el grupo de nacionalistas; las siglas no reconocidas quedan en Otros. Ajusta las listas según la composición de las candidaturas.')
+        st.caption('Agrupación analítica, no previsión de pactos. UPN se incluye en el bloque de derecha. PNV y CC se incluyen inicialmente en el grupo de nacionalistas; las siglas no reconocidas quedan en Otros. Ajusta las listas según la composición de las candidaturas.')
         options=names
         groups={p:default_block(p,mode=='Demostración ficticia') for p in names}
         for b in (RIGHT,LEFT,JUNTS):
@@ -101,7 +101,7 @@ def render_majorities(provinces,color,live):
             f'<span style="display:inline-flex;align-items:center;gap:4px;white-space:normal"><span aria-hidden="true" style="display:inline-block;width:10px;height:10px;flex-shrink:0;border:1px solid #888;border-radius:2px;background:{c}"></span>{escape(label)} <strong>{n}</strong></span>'
             for label,n,c in legend_items)
         st.markdown('<div aria-label="Leyenda de escaños" style="display:flex;flex-wrap:wrap;gap:4px 12px;font-size:0.78rem;margin-bottom:0.5rem">'+legend+'</div>',unsafe_allow_html=True)
-        short_labels={RIGHT:'PP + Vox',LEFT:'PSOE + izquierda + nacionalistas (sin Junts)',JUNTS:'Junts'}
+        short_labels={RIGHT:'PP + Vox + UPN',LEFT:'PSOE + izquierda + nacionalistas (sin Junts)',JUNTS:'Junts'}
         for b in (RIGHT,LEFT,JUNTS):
             x=summary[b]
             c=COLORS[b]
