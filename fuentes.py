@@ -60,7 +60,7 @@ def api_snapshot(base,key,historical=False):
     with ThreadPoolExecutor(max_workers=8) as pool: records=list(pool.map(fetch,PROVINCES))
     return [p for _,p,_ in records if p], [e for _,_,e in records if e]
 
-# Public 29N Responde feed: actual live schema is not yet verified.
+# Public 29N Responde feed: validated against publication 56, 29N 21:13 CET.
 # Parse only explicit provincial records and reconcile exact valid vote totals.
 def pick(d,*keys):
     for k in keys:
@@ -92,6 +92,12 @@ def public_snapshot(raw):
             totals=p.get('totals',p)
             blank=pick(totals,'votos_blancos','votos_en_blanco','blancos','blank','blanco')
             valid=pick(totals,'votos_validos','validos','valid')
+            # 29N Responde publishes voters and invalid ballots, not valid ballots.
+            if valid is None and totals.get('votantes') is not None and totals.get('nulos') is not None:
+                valid=integer(totals['votantes'])-integer(totals['nulos'])
+            if p.get('escanos') is not None and integer(p['escanos'])!=PROVINCES[code][1]:
+                raise ValueError('Número de escaños provincial inesperado')
+            if valid==0 and all(r['votes'] in (None,0) for r in rows): continue
             pct=pick(p,'escrutado','porcentaje_escrutado','pct_escrutado','escrutinio_pct','pct')
             if isinstance(p.get('counted'),dict): pct=p['counted'].get('pct')
             if isinstance(pct,dict): pct=pick(pct,'pct','porcentaje')
