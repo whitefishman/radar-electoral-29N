@@ -58,6 +58,12 @@ class BlockTests(unittest.TestCase):
         r=seat_radar(demo(),{},relative_pct=2)
         self.assertEqual(sum(r['fixed'].values())+len(r['disputes'])+r['unknown']+r['missing'],350)
         self.assertTrue(all(x['min_votes']<=x['limit'] for x in r['disputes']))
+    def test_closed_grouping(self):
+        for p in ('PSOE','Frente Amplio','FA','Frente Amplio-Fronte Ampla','Podemos','Sumar','ERC','EH Bildu','EAJ-PNV','BNG','CC','Unidad del Pueblo Canario','Compromís-Front Valencià','Ara Més-Front Ampli'):
+            self.assertEqual(default_block(p),LEFT,p)
+        for p in ('SALF','FO','Coalición Existe','Adelante Andalucía','Drago','Partido nuevo'):
+            self.assertEqual(default_block(p),OTHER,p)
+        self.assertEqual(default_block('Junts'),JUNTS)
     def test_defaults(self):
         self.assertEqual(default_block('Junts per Catalunya'),JUNTS)
         self.assertEqual(default_block('EAJ-PNV'),LEFT)
