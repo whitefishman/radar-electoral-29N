@@ -169,6 +169,8 @@ INTERIOR_ADVANCES=(
 def render_turnout(rows,live):
     if live:
         present={(x['scope'],x['hour']) for x in rows}
+        historical={(x['scope'],x['hour']):x['ref'] for x in INTERIOR_ADVANCES}
+        rows=[dict(x,ref=historical[(x['scope'],x['hour'])],manual_ref=True) if x['ref'] is None and (x['scope'],x['hour']) in historical else x for x in rows]
         rows=[*rows,*[dict(x) for x in INTERIOR_ADVANCES if (x['scope'],x['hour']) not in present]]
     st.subheader('Participación')
     national=[x for x in rows if x['scope']=='00']
@@ -184,6 +186,8 @@ def render_turnout(rows,live):
             st.markdown(f"**{advance['hour']} · {current} %**{comparison}")
         if any(x.get('manual') for x in national):
             st.caption('Fuente: Ministerio del Interior, datos difundidos por [RTVE (18:18, 29/11/2026)](https://www.rtve.es/noticias/20261129/elecciones-2026-datos-participacion/17321123.shtml). Avances nacionales incorporados manualmente mientras no los facilite el proveedor. Datos provisionales.')
+        if any(x.get('manual_ref') for x in national):
+            st.caption('Avances 2026: fuente automática del modo seleccionado (Ministerio del Interior). Referencia 2023: cifras incorporadas manualmente a partir de RTVE. Datos provisionales.')
     elif live:
         st.caption('A la espera del avance nacional de participación (14:00 y 18:00).')
     if rows:
