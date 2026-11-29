@@ -62,6 +62,7 @@ class BlockTests(unittest.TestCase):
         self.assertEqual(default_block('Junts per Catalunya'),JUNTS)
         self.assertEqual(default_block('EAJ-PNV'),LEFT)
         self.assertEqual(default_block('CC'),LEFT)
-        self.assertEqual(default_block('UPN'),OTHER)
+        self.assertEqual(default_block('UPN'),RIGHT)
+        self.assertEqual(default_block('Unión del Pueblo Navarro'),RIGHT)
         self.assertEqual(default_block('Vox'),RIGHT)
 if __name__=='__main__': unittest.main()
