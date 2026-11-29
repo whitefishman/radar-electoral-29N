@@ -17,6 +17,18 @@ class Tests(unittest.TestCase):
         with open('ejemplo.json') as f: r,e,_=public_snapshot(json.load(f))
         self.assertEqual(len(r),1); self.assertFalse(e)
         self.assertEqual(public_snapshot({'disponible':False})[0],[])
+    def test_29n_responde_real_schema(self):
+        raw={'disponible':True,'tipo':'provisional','actualizado':'2026-11-29T20:13:25Z','escrutado':10.47,
+             'senado':[{'nombre':'Albacete','candidatos':[]}],
+             'circunscripciones':[{'nombre':'Albacete','escanos':4,'escrutado':17.23,'votantes':41632,'blancos':601,'nulos':529,
+                 'candidaturas':[{'siglas':p,'votos':v,'escanos':n} for p,v,n in [('PP',16512,2),('PSOE',13572,1),('VOX',8741,1),('FA',803,0),('SALF',491,0),('PACMA',136,0),('FO',93,0),('PODEMOS',81,0),('MUNDO+JUSTO',73,0)]]},
+                 {'nombre':'Las Palmas','escanos':8,'escrutado':0,'votantes':0,'blancos':0,'nulos':0,'candidaturas':[{'siglas':'PP','votos':0,'escanos':None}]}]}
+        rows,errors,stamp=public_snapshot(raw)
+        self.assertFalse(errors)
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['valid'],41103)
+        self.assertEqual(rows[0]['official']['PP'],2)
+        self.assertEqual(stamp,raw['actualizado'])
     def test_api(self):
         r=api_province({'scope':{'code':'36'},'results':[{'acronym':'A','votes':60},{'acronym':'B','votes':40}],'totals':{'blank':0,'valid':100},'counted':{'pct':50}},'36'); self.assertEqual(r['seats'],7)
     def test_demo(self): self.assertEqual(len(demo()),52)
