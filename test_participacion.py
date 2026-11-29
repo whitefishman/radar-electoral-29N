@@ -16,6 +16,9 @@ class TurnoutTests(unittest.TestCase):
         self.assertFalse(public_turnout({'counted':{'pct':20},'pct':20}))
         self.assertFalse(public_turnout({'official':False,'turnout':{'advance_1_pct':40}}))
         self.assertFalse(public_turnout({'disponible':False}))
+    def test_public_avances_observed_schema(self):
+        raw={'disponible':True,'tipo':'provisional','avances':[{'hora':'14:00','participacion':45.73},{'hora':'18:00','participacion':68.15},{'hora':'21:00','participacion':90}]}
+        self.assertEqual(public_turnout(raw),[{'scope':'00','hour':'14:00','pct':45.73,'ref':None},{'scope':'00','hour':'18:00','pct':68.15,'ref':None}])
     def test_percent_validation(self):
         for v in (None,True,-1,101,'nan','inf',{}): self.assertIsNone(pct(v))
         self.assertEqual(pct('42,35 %'),42.35)
