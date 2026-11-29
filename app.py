@@ -59,6 +59,39 @@ def number(n): return f'{n:,}'.replace(',','.')
 def cached_radar(provinces,groups,relative_pct,minimum_pct):
     return seat_radar(provinces,groups,minimum_pct=minimum_pct,relative_pct=relative_pct)
 
+def render_dispute_cards(cards,color):
+    """Responsive cards: one seat in the main radar, one scenario in the explorer."""
+    def dot(p):
+        c=color.get(p,PARTY_COLORS.get(norm(p),COLORS[default_block(p,mode=='Demostración ficticia')]))
+        return f'<span aria-hidden="true" style="display:inline-block;width:10px;height:10px;border-radius:3px;background:{c};margin-right:5px"></span>'
+    def pct_text(v,decimals=2):
+        return '—' if pd.isna(v) else f'{float(v):.{decimals}f}'.replace('.',',')+' %'
+    parts=[]
+    for x in cards:
+        severity=x['severity']
+        accent={'Muy ajustada':'#C2410C','Alta':'#B7791F','Moderada':'#64748B','Amplia':'#64748B'}.get(severity,'#64748B')
+        contenders=[]
+        for p,v,relative in x['challengers']:
+            contenders.append(
+                '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 12px;padding:8px 0;border-top:1px solid rgba(128,128,128,.22)">'
+                f'<span style="min-width:0;flex:1 1 105px;overflow-wrap:anywhere">{dot(p)}<strong>{escape(str(p))}</strong></span>'
+                f'<span style="text-align:right;font-variant-numeric:tabular-nums"><strong style="font-size:1.13rem">+{number(int(v))}</strong> votos'
+                f'<span style="display:block;font-size:.75rem;opacity:.78">{pct_text(relative,3)} de válidos</span></span></div>')
+        progress=0 if pd.isna(x['pct']) else max(0,min(100,float(x['pct'])))
+        incumbent=x['incumbent']
+        ordinal=f" · {int(x['ordinal'])}º escaño" if x.get('ordinal') is not None else ''
+        parts.append(
+            f'<article aria-label="Disputa en {escape(str(x["province"]),quote=True)}" style="box-sizing:border-box;min-width:0;max-width:100%;border:1px solid rgba(128,128,128,.3);border-left:4px solid {accent};border-radius:10px;padding:12px;overflow-wrap:anywhere">'
+            '<div style="display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:3px 8px">'
+            f'<strong style="font-size:1.02rem">{escape(str(x["province"]))}</strong><span style="font-size:.77rem;opacity:.85">{escape(str(severity))}</span></div>'
+            f'<div style="font-size:.76rem;opacity:.78;margin:4px 0">{pct_text(x["pct"])} escrutado{ordinal}</div>'
+            f'<div aria-hidden="true" style="height:4px;background:rgba(128,128,128,.18);border-radius:4px;margin:5px 0 11px"><div style="height:4px;width:{progress:.2f}%;background:#748da8;border-radius:4px"></div></div>'
+            f'<div style="font-size:.8rem;opacity:.8">Defiende</div><div style="margin:3px 0 10px">{dot(incumbent)}<strong>{escape(str(incumbent))}</strong></div>'
+            '<div style="font-size:.8rem;opacity:.8">Aspira · votos adicionales</div>'
+            +''.join(contenders)+'</article>')
+    if parts:
+        st.markdown('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;width:100%;max-width:100%;box-sizing:border-box">'+''.join(parts)+'</div>',unsafe_allow_html=True)
+
 def render_majorities(provinces,color,live):
     names=sorted({k for p in provinces for k in p['votes']})
     # Recompute the explicit grouping on each refresh, including newly reported parties.
@@ -142,35 +175,45 @@ def render_majorities(provinces,color,live):
         with st.expander('Cómo interpretar los márgenes'):
             st.markdown('Gris oscuro: escaños sensibles al margen; gris claro: sin clasificación fiable. Cada escenario añade votos a una sola candidatura por provincia; no es una predicción ni una estimación de votos pendientes. Incluso al 100%, el margen mide sensibilidad matemática. Los bloques son agrupaciones analíticas, no pactos.')
         st.subheader('¿Dónde están los escaños en juego?')
-        focus=st.selectbox('Ver escaños que afectan a', ['Todos los bloques']+list(BLOCKS),key='majority_filter_'+mode)
-        rows=[]
-        compact_rows=[]
+        focus=st.selectbox('Bloque afectado', ['Todos los bloques']+list(BLOCKS),key='majority_filter_'+mode)
+        with st.expander('Filtros de las disputas'):
+            dispute_region=st.selectbox('Comunidad autónoma',['Todas']+sorted(REGIONS),key='dispute_region_'+mode)
+            dispute_codes=list(PROVINCES) if dispute_region=='Todas' else REGIONS[dispute_region]
+            dispute_prov=st.selectbox('Circunscripción',['Todas']+sorted(dispute_codes,key=lambda k:PROVINCES[k][0]),format_func=lambda k:k if k=='Todas' else PROVINCES[k][0],key='dispute_prov_'+mode+'_'+dispute_region)
+            intensity=st.selectbox('Intensidad',['Todas','Muy ajustada','Alta','Moderada','Amplia'],key='dispute_intensity_'+mode)
+            order=st.selectbox('Ordenar por',['Menor margen relativo','Menos votos adicionales','Mayor escrutinio','Provincia'],key='dispute_sort_'+mode)
+            limit=st.selectbox('Tarjetas visibles',[15,30,60,'Todas'],key='dispute_limit_'+mode)
+        valid_by_code={p['code']:p['valid'] for p in provinces}
+        selected=[]
         for x in r['disputes']:
-            if focus!='Todos los bloques' and not ((focus==x['holder'] and bool(x['targets']-{focus})) or (focus!=x['holder'] and focus in x['targets'])): continue
+            if x['code'] not in dispute_codes or (dispute_prov!='Todas' and x['code']!=dispute_prov): continue
             challengers=sorted(x['challengers'].items(),key=lambda kv:(kv[1],kv[0]))
-            for party,extra in challengers:
-                target=groups.get(party,OTHER)
-                if focus!='Todos los bloques' and not (target!=x['holder'] and (target==focus or x['holder']==focus)):
-                    continue
-                compact_rows.append((x['province'],f"{x['incumbent']} ({x['ordinal']}º)",party,extra))
-            rows.append({'Provincia':x['province'],'Escaño actual':f"{x['incumbent']} ({x['ordinal']}º)",'Bloque defensor':x['holder'],'Aspirantes y votos adicionales': ' · '.join(f'{p}: {number(v)}' for p,v in challengers),'Bloques aspirantes': ' / '.join(sorted(x['targets'])),'Menor margen':x['min_votes'],'Margen %':round(x['relative_pct'],3),'Intensidad':x['severity'],'Umbral (votos)':x['limit'],'Escrutado %':x['pct'],'Estado del recuento':'100% comunicado; no proclamado' if x['pct']==100 else 'En curso'})
-        if rows:
+            if focus!='Todos los bloques':
+                challengers=[(p,v) for p,v in challengers if groups.get(p,OTHER)!=x['holder'] and (groups.get(p,OTHER)==focus or x['holder']==focus)]
+            if not challengers: continue
+            valid=valid_by_code[x['code']]
+            min_votes=min(v for p,v in challengers)
+            severity=margin_class(min_votes,valid)
+            if intensity!='Todas' and severity!=intensity: continue
+            selected.append({**x,'challengers':[(p,v,100*v/valid) for p,v in challengers],
+                'targets':{groups.get(p,OTHER) for p,v in challengers},
+                'min_votes':min_votes,'relative_pct':100*min_votes/valid,'severity':severity})
+        sort_keys={'Menor margen relativo':lambda x:(x['relative_pct'],x['code']),
+                   'Menos votos adicionales':lambda x:(x['min_votes'],x['code']),
+                   'Mayor escrutinio':lambda x:(-x['pct'],x['relative_pct']),
+                   'Provincia':lambda x:(x['province'],x['relative_pct'])}
+        selected.sort(key=sort_keys[order])
+        if selected:
+            st.markdown(f"**{len(selected)} escaños en disputa** · {sum(x['severity']=='Muy ajustada' for x in selected)} muy ajustados")
+            visible=selected if limit=='Todas' else selected[:limit]
+            render_dispute_cards(visible,color)
+            st.caption(f'Mostrando {len(visible)} de {len(selected)} escaños. Cada tarjeta representa un escaño; puede tener varios aspirantes. Los votos adicionales mantienen fijas las demás candidaturas.')
+            rows=[{'Provincia':x['province'],'Escaño actual':f"{x['incumbent']} ({x['ordinal']}º)",'Bloque defensor':x['holder'],'Aspirantes y votos adicionales':' · '.join(f'{p}: {number(v)}' for p,v,_ in x['challengers']),'Bloques aspirantes':' / '.join(sorted(x['targets'])),'Menor margen':x['min_votes'],'Margen %':round(x['relative_pct'],3),'Intensidad':x['severity'],'Umbral (votos)':x['limit'],'Escrutado %':x['pct'],'Estado del recuento':'100% comunicado; no proclamado' if x['pct']==100 else 'En curso'} for x in selected]
             table=pd.DataFrame(rows)
-            body=''.join(
-                '<tr>'+''.join(f'<td style="padding:6px 4px;overflow-wrap:anywhere;vertical-align:top;'+('text-align:right;font-variant-numeric:tabular-nums;' if i==3 else '')+f'">{escape(str(value))}</td>' for i,value in enumerate((province,defender,challenger,number(votes))))+'</tr>'
-                for province,defender,challenger,votes in compact_rows)
-            st.markdown(
-                '<table aria-label="Escaños en disputa por provincia" style="width:100%;table-layout:fixed;border-collapse:collapse;font-size:0.8rem">'
-                '<thead><tr><th scope="col" style="width:30%;padding:5px 3px;text-align:left">Provincia</th>'
-                '<th scope="col" style="width:23%;padding:5px 3px;text-align:left">Defiende</th>'
-                '<th scope="col" style="width:24%;padding:5px 3px;text-align:left">Aspira</th>'
-                '<th scope="col" style="width:23%;padding:5px 3px;text-align:right">Votos +</th></tr></thead>'
-                '<tbody>'+body+'</tbody></table>',unsafe_allow_html=True)
-            st.caption('Votos adicionales manteniendo fijas las demás candidaturas. Un mismo escaño puede tener varios aspirantes.')
-            with st.expander('Ver detalle completo de las disputas'):
+            with st.expander('Ver tabla completa (opcional)'):
                 st.dataframe(table,hide_index=True,use_container_width=True)
             st.download_button('Descargar escaños en juego CSV',table.to_csv(index=False).encode('utf-8-sig'),'escanos-en-juego.csv','text/csv')
-        else: st.info('No hay escaños clasificados en disputa para esta selección y criterio. Por debajo del mínimo provincial configurado, el reparto es visible pero los márgenes no se consideran consolidados.')
+        else: st.info('No hay escaños en disputa para esta selección y criterio. El reparto provisional se muestra aunque no se alcance el mínimo provincial.')
         if r['coverage']:
             with st.expander('Circunscripciones todavía sin clasificar'):
                 st.dataframe(pd.DataFrame([{'Provincia':PROVINCES[c][0],'Motivo':reason,'Escaños':n} for c,reason,n in r['coverage']]),hide_index=True,use_container_width=True)
@@ -308,16 +351,12 @@ def render_provincial(provinces,d,c,color):
             else:
                 limit=st.selectbox('Filas visibles',[15,30,60,'Todas'],key='explorer_margin_limit_'+mode)
                 visible=local if limit=='Todas' else local.head(limit)
-                rows=[]
-                for _,row in visible.iterrows():
-                    p=escape(str(row['Provincia']))
-                    defender=escape(str(row['Defiende'])); challenger=escape(str(row['Aspira']))
-                    rows.append((f'<strong>{p}</strong><div style="font-size:.72rem;opacity:.7">{fmt_pct(row["Escrutado %"])} escr.</div>',
-                        f'<span style="color:inherit">{defender}</span>',
-                        f'<strong>{challenger}</strong>',
-                        f'<strong>+{number(int(row["Votos adicionales"]))}</strong><div style="font-size:.72rem;opacity:.7">{fmt_pct(row["% sobre válidos actuales"],3)}</div>'))
-                html_table(['Provincia','Defiende','Aspira','Votos +'],rows,['28%','24%','24%','24%'])
-                st.caption(f'Mostrando {len(visible)} de {len(local)} márgenes. Un escaño puede tener varios aspirantes.')
+                cards=[{'province':row['Provincia'],'incumbent':row['Defiende'],'pct':row['Escrutado %'],'severity':row['Intensidad'],
+                    'challengers':[(row['Aspira'],row['Votos adicionales'],row['% sobre válidos actuales'])]} for _,row in visible.iterrows()]
+                render_dispute_cards(cards,color)
+                st.caption(f'Mostrando {len(visible)} de {len(local)} escenarios de margen. No equivalen a escaños distintos; varios aspirantes pueden disputar la misma plaza.')
+                with st.expander('Ver tabla completa de márgenes (opcional)'):
+                    st.dataframe(local.drop(columns='Código'),hide_index=True,use_container_width=True)
                 st.download_button('Descargar márgenes de la selección (CSV)',local.drop(columns='Código').to_csv(index=False).encode('utf-8-sig'),'margenes-seleccion.csv','text/csv',key='explorer_margins_csv_'+mode)
 
 def render():
