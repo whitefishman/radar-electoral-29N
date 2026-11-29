@@ -30,7 +30,7 @@ streamlit run app.py
 ## Cabecera de mayorías (v1.2)
 
 - Barra apilada de 350 diputados: cada candidatura conserva su color para los escaños consolidados según criterio; gris oscuro para los escaños sensibles al margen, gris claro para los aún no clasificables y gris muy claro para los sin datos. Línea de mayoría absoluta en 176.
-- Bloques configurables: PP + Vox; PSOE + izquierda + nacionalistas excluyendo Junts; Junts separado; Otros. Por defecto PNV y CC se incluyen en nacionalistas y UPN queda en Otros. No se presupone ningún pacto. Las siglas desconocidas se pueden asignar manualmente.
+- Bloques configurables: PP + Vox + UPN; PSOE + izquierda + nacionalistas excluyendo Junts; Junts separado; Otros. Por defecto PNV y CC se incluyen en nacionalistas y UPN se incluye en el bloque de derecha. No se presupone ningún pacto. Las siglas desconocidas se pueden asignar manualmente.
 - Por cada bloque: consolidados, reparto actual, distancia a 176, escaños en disputa entre bloques, posibilidades de ganar y riesgo de perder. Una disputa exclusivamente interna no modifica la mayoría de un bloque. Una misma plaza puede afectar a varios bloques, pero se cuenta una sola vez en el total general.
 - Tabla de circunscripciones: titular provisional, ordinal de escaño, aspirantes, votos adicionales para cada aspirante, bloque y escrutinio. Filtro por bloque y exportación CSV.
 - Por defecto, margen del 2% de votos válidos provinciales y escrutinio mínimo del 90%, ambos configurables. Si la provincia no alcanza ese escrutinio, el porcentaje no consta o el reparto no es verificable, se marca sin clasificar. Los escaños sin datos se mantienen dentro de los 350. Los escaños consolidados NO son definitivos.
