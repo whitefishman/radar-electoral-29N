@@ -74,6 +74,22 @@ def render_majorities(provinces,color,live):
     with dashboard:
         r=cached_radar(provinces,groups,relative_pct,minimum_pct)
         summary=block_summary(r,groups)
+        st.markdown('**Reparto provisional del escrutinio**')
+        actual_fig=go.Figure()
+        current_order=sorted(r['current'],key=lambda p:(BLOCKS.index(groups.get(p,OTHER)),-r['current'][p],p))
+        for block in (RIGHT,JUNTS,LEFT,OTHER):
+            for p in current_order:
+                n=r['current'][p]
+                if n and groups.get(p,OTHER)==block:
+                    actual_fig.add_trace(go.Bar(name=p,x=[n],y=['Congreso'],orientation='h',marker_color=color.get(p,PARTY_COLORS.get(norm(p),COLORS[block])),text=[str(n) if n>=8 else ''],textposition='inside',hovertemplate=p+': %{x} escaños provisionales<extra></extra>'))
+            if block==RIGHT:
+                remaining=max(0,350-sum(r['current'].values()))
+                if remaining: actual_fig.add_trace(go.Bar(name='Sin asignar',x=[remaining],y=['Congreso'],orientation='h',marker_color='#E8EAED',hovertemplate='Sin asignar: %{x}<extra></extra>'))
+        actual_fig.update_layout(barmode='stack',height=100,margin=dict(l=5,r=5,t=28,b=24),xaxis=dict(range=[0,350],tickvals=[0,176,350],fixedrange=True),yaxis=dict(visible=False,fixedrange=True),showlegend=False)
+        actual_fig.add_vline(x=176,line_dash='dot',annotation_text='Mayoría 176',annotation_position='top')
+        st.plotly_chart(actual_fig,use_container_width=True,config={'displayModeBar':False},key='actual_bar_'+mode)
+        st.caption(' · '.join(f'{p}: {r["current"][p]}' for p in current_order if r['current'][p]) or 'A la espera del primer reparto.')
+        st.markdown('**Consolidación y escaños en disputa**')
         st.caption(f'Margen: {relative_pct:g}% de votos válidos · escrutinio mínimo: {minimum_pct}%')
         fig=go.Figure()
         legend_items=[]
@@ -102,14 +118,15 @@ def render_majorities(provinces,color,live):
         for b in (RIGHT,LEFT,JUNTS):
             x=summary[b]
             c=COLORS[b]
-            needed=f'<span><strong>{max(0,176-x["fixed"])}</strong> para 176</span>' if b!=JUNTS else ''
+            needed=f'<span><strong>{max(0,176-x["current"])}</strong> para 176 (reparto actual)</span>' if b!=JUNTS else ''
             st.markdown(
                 f'<div style="border-left:4px solid {c};padding:0.35rem 0 0.35rem 0.65rem">'
                 f'<div style="font-size:0.95rem;font-weight:650">{escape(short_labels[b])}</div>'
                 f'<div style="display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 14px;font-size:0.8rem">'
-                f'<span><strong style="font-size:1.55rem;color:{c}">{x["fixed"]}</strong> consolidados</span>'
+                f'<span><strong style="font-size:1.8rem;color:{c}">{x["current"]}</strong> actuales</span>'
+                f'<span><strong>{x["fixed"]}</strong> consolidados</span>'
                 f'<span><strong style="font-size:1.35rem;color:{c}">{x["in_play"]}</strong> en juego</span>{needed}</div>'
-                f'<div style="font-size:0.78rem;opacity:0.82">Actual: {x["current"]} · Puede ganar {x["gain"]} / perder {x["loss"]} frente a otro bloque</div></div>',
+                f'<div style="font-size:0.78rem;opacity:0.82">Puede ganar {x["gain"]} / perder {x["loss"]} frente a otro bloque</div></div>',
                 unsafe_allow_html=True)
         st.markdown(f"**{len(r['disputes'])}** en disputa · **{r['unknown']+r['missing']}** sin evaluar · **{sum(x['severity']=='Muy ajustada' for x in r['disputes'])}** muy ajustados (≤ 0,5%)")
         other=summary[OTHER]
@@ -117,7 +134,7 @@ def render_majorities(provinces,color,live):
         for dispute in r['disputes']:
             relevant_others.update(p for p in dispute['challengers'] if groups.get(p,OTHER)==OTHER)
         if relevant_others:
-            st.markdown(f"**Otros partidos · {other['fixed']} consolidados · {other['in_play']} en juego**")
+            st.markdown(f"**Otros partidos · {other['current']} actuales · {other['fixed']} consolidados · {other['in_play']} en juego**")
             for p in sorted(relevant_others,key=lambda p:(-r['current'].get(p,0),p)):
                 gains=sum(p in x['challengers'] for x in r['disputes'])
                 st.caption(f"{p}: {r['current'].get(p,0)} actuales · {r['fixed'].get(p,0)} consolidados · {gains} plazas a las que aspira")
@@ -153,7 +170,7 @@ def render_majorities(provinces,color,live):
             with st.expander('Ver detalle completo de las disputas'):
                 st.dataframe(table,hide_index=True,use_container_width=True)
             st.download_button('Descargar escaños en juego CSV',table.to_csv(index=False).encode('utf-8-sig'),'escanos-en-juego.csv','text/csv')
-        else: st.info('No hay escaños clasificados en disputa para esta selección y criterio.')
+        else: st.info('No hay escaños clasificados en disputa para esta selección y criterio. Por debajo del mínimo provincial configurado, el reparto es visible pero los márgenes no se consideran consolidados.')
         if r['coverage']:
             with st.expander('Circunscripciones todavía sin clasificar'):
                 st.dataframe(pd.DataFrame([{'Provincia':PROVINCES[c][0],'Motivo':reason,'Escaños':n} for c,reason,n in r['coverage']]),hide_index=True,use_container_width=True)
