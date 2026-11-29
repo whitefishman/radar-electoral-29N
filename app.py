@@ -27,7 +27,7 @@ upload=st.sidebar.file_uploader('JSON normalizado',type='json') if mode=='Import
 st.sidebar.caption('Los filtros afectan al radar y al detalle, no al total nacional. Ningún dato es una predicción electoral.')
 if st.sidebar.button('Actualizar ahora'): st.cache_data.clear(); st.rerun()
 
-@st.cache_data(ttl=30,show_spinner=False)
+@st.cache_data(ttl=15,show_spinner=False)
 def public_data(): return get(LIVE)
 @st.cache_data(ttl=300,max_entries=12,show_spinner=False)
 def get_turnout(meta,key): return api_turnout(meta,key)
@@ -213,6 +213,10 @@ def render():
         if mode.startswith('Directo · 29N'):
             label='29N Responde · fuente declarada: Ministerio del Interior'
             raw=public_data()
+            if raw.get('disponible') is True and raw.get('tipo')=='provisional':
+                reported_pct=raw.get('escrutado')
+                if isinstance(reported_pct,(int,float)) and not isinstance(reported_pct,bool) and 0<=reported_pct<=100:
+                    meta['counted_pct']=reported_pct
             turnout=public_turnout(raw)
             if raw.get('embargo') and turnout:
                 stamp=raw.get('updated_at',raw.get('actualizado'))
@@ -317,6 +321,6 @@ def render():
     if live or turnout: render_turnout(turnout,live)
     st.caption('Fuentes: [29N Responde](https://29nresponde.es/es/resultados/) · [Generales29N](https://generales29n.com/datos/api/) · [RD 806/2026](https://www.boe.es/diario_boe/txt.php?id=BOE-A-2026-20742) · [LOREG, art. 163](https://www.boe.es/buscar/act.php?id=BOE-A-1985-11672#a163). Agrupación nacional por siglas exactas, sin fusionar coaliciones distintas.')
 
-@st.fragment(run_every='30s' if refresh and mode.startswith('Directo') else None)
+@st.fragment(run_every='15s' if refresh and mode.startswith('Directo') else None)
 def panel(): render()
 panel()
