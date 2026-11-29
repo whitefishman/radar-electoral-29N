@@ -59,6 +59,14 @@ def public_turnout(raw):
     def add(code,scope):
         if not isinstance(scope,dict): return
         if scope.get('official') is False or scope.get('simulacro'): return
+        advances=scope.get('avances')
+        if isinstance(advances,list):
+            for advance in advances:
+                if not isinstance(advance,dict): continue
+                hour=advance.get('hora')
+                v=pct(advance.get('participacion'))
+                if hour in ('14:00','18:00') and v is not None:
+                    out[(code,hour)]={'scope':code,'hour':hour,'pct':v,'ref':None}
         data=pick(scope,'turnout','participacion','participación')
         if not isinstance(data,dict): data=scope
         for r in records(code,data,scope.get('reference')):
